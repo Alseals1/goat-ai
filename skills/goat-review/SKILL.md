@@ -77,7 +77,7 @@ A finding survives only if both of these are true.
 
 IDs run F1, F2, F3 and so on across the whole item, not per round and not per PR.
 
-- A finding still open from an earlier round keeps its ID.
+- A finding still open from an earlier round keeps its ID. Check each one in the code again and record it as `resolved` (with the file and line that show the fix) or `still open`. Do not mark a finding resolved because the Implement agent says it is fixed. An ID the Implement agent marked `not valid` is either accepted (with your reason) or still open, with your evidence.
 - A new finding gets the highest ID used so far plus one.
 - An ID is never reused.
 - If the Doc holds no earlier notes with IDs, begin at F1 and say so under "Since round N".
