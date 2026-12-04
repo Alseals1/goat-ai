@@ -22,7 +22,13 @@ Follow protocol sections 1, 3 and 4 with the role `implement`. Read the newest "
 
 ### 2. Is this rework?
 
-`goat.py show` prints a PR link when one exists. A PR link means the issue came back after review or merge review with changes requested. Read the newest "Review notes" in the Doc and the latest change requests in the comments, then fix exactly what they ask and nothing else.
+`goat.py show` prints a PR link when one exists. A PR link means the issue came back after review or merge review with changes requested. Read the newest "Review notes" in the Doc and the latest change requests in the comments. Then go through every open `must fix` finding (and every change request) one by one:
+
+- Open the code it names and check, in this session, whether the finding still holds on the current branch. Do not trust the reviewer's summary blindly.
+- If it holds, fix it, and fix nothing beyond what the finding asks.
+- If it does not hold (the code is already right, or the change did not cause it), do not change code for it. Write why, with the file and line you checked, in the checkpoint.
+
+Never silently skip a finding. Your handoff must list each open ID as `fixed` or `not valid` (with the evidence), so the Review agent can check each one in the next round.
 
 ### 3. Get onto the right branch and worktree
 
