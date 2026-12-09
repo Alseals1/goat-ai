@@ -342,9 +342,11 @@ class Goat:
         self.require_own_claim(item, resuming=(stage, goat_status))
         if risk is not None and item.claim_role != "review":
             raise GoatError("Only the Review agent sets --risk.")
-        if risk is None and item.claim_role == "review" and fb.same_label(goat_status, fb.MERGE_REVIEW):
-            raise GoatError("Review must score the merge risk before merge review: add --risk low|medium|high "
-                            "(a measure you cannot judge counts as high).")
+        if risk is None and item.claim_role == "review" and goat_status in (fb.MERGE_REVIEW, fb.SUGGESTION_REVIEW):
+            raise GoatError("Review must score the merge risk before {}: add --risk low|medium|high "
+                            "(a measure you cannot judge counts as high).".format(fb.display(goat_status)))
+        if fb.same_label(goat_status, fb.SUGGESTION_REVIEW) and (item.claim_role != "review" or stage != "review"):
+            raise GoatError("Only the Review agent releases to suggestion-review, with --stage review.")
         resuming = not fb.same_label(item.goat_status, fb.WORKING)
         role = item.claim_role
         if not resuming:

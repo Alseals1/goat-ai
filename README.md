@@ -159,6 +159,7 @@ Type in a private **#approvals** channel (only you and the bot can see it):
 | `approve 9` | Swaps `goat:tier-review` or `goat:plan-review` for `goat:approved` on issue 9 |
 | `send back 9: add a skip button` | Comments your note, then sets `goat:ready` (a merge checkpoint goes back to `stage:implement`) |
 | `answer 9: yes, use Birmingham` | Comments your answer on an agent's question, then sets `goat:ready` |
+| `approve 9 F3 F5`, `deny 9 F4`, `approve 9 all` | Decides review suggestions one at a time (see [Review suggestions](#review-suggestions)). Also works in #research |
 | `status` | Lists what is waiting on you (and says so when the coordinator is paused) |
 | `pause` | Pauses the coordinator: no new agent starts, no gate is approved, nothing merges. Agents already running finish their step. See [Pause the coordinator](#pause-the-coordinator) |
 | `stop` | Pauses, and interrupts the agents running now |
@@ -166,6 +167,17 @@ Type in a private **#approvals** channel (only you and the bot can see it):
 | `help` | Lists these commands |
 
 Dex replies in the channel, the issue gets a note ("approved in Discord"), and a turn runs at once so the next agent starts.
+
+### Review suggestions
+
+When the Review agent finds nothing that must be fixed but has suggestions, it does not send the PR on by itself. It stops at `goat:suggestion-review`, and Priya posts the suggestions in your #research channel (the dispatch channel if you have no research webhook), each with its ID. Answer each one there:
+
+- `approve 9 F3 F5` and `deny 9 F4`, or `approve 9 all` / `deny 9 all`. Each answer is recorded as a comment on the issue, so you can answer in several messages.
+- When every suggestion has an answer: if you approved any, Implement gets a change request listing which to apply and which to leave, and the issue goes back to it. If you denied them all, the PR moves on to merge review (and, on autopilot, gets merged).
+- These rounds do not use up Review's two send-back rounds, which are for `must fix` findings. A suggestion you denied is never raised again on that issue.
+- Without Discord, do it on GitHub: comment which suggestions to apply and set `stage:implement` and `goat:ready`, or set `goat:merge-review` to skip them all.
+
+For the bot to read your answers in #research, add it to that channel with View Channel, Send Messages and Read Message History, as for #approvals. G.O.A.T. finds a channel named `research`; for another name, put its id in `DISCORD_CHANNEL_RESEARCH`. In #research the bot acts only on `approve`/`deny` with suggestion IDs and ignores everything else, so the Research agent's talk there is left alone. The same commands always work in #approvals.
 
 **Who does it.** Not an agent. The coordinator reads the channel and makes the same label change you would make by hand, with your own `gh` login. Agents never read Discord and never change a gate label.
 
@@ -206,7 +218,7 @@ It only works while the coordinator is running, and it checks the channel every 
 | Label | Meaning |
 | --- | --- |
 | `stage:discovery`, `stage:intake`, `stage:plan`, `stage:implement`, `stage:review`, `stage:staging` | The stage. A closed issue is done |
-| `goat:ready`, `goat:working`, `goat:approved`, `goat:answer-question`, `goat:chat`, `goat:tier-review`, `goat:plan-review`, `goat:merge-review`, `goat:stalled`, `goat:done` | What G.O.A.T. is doing or waiting for |
+| `goat:ready`, `goat:working`, `goat:approved`, `goat:answer-question`, `goat:chat`, `goat:tier-review`, `goat:plan-review`, `goat:suggestion-review`, `goat:merge-review`, `goat:stalled`, `goat:done` | What G.O.A.T. is doing or waiting for |
 | `size:S`, `size:M`, `size:L`, `size:XL` | The size: sets the gates and the model |
 | `prio:blocker`, `first`, `next`, `later`, `last`, `best-effort` | Priority, in this order |
 | `risk:low`, `risk:medium`, `risk:high` | The merge risk the Review agent scored for the PR. It only informs: nothing acts on it yet |

@@ -300,6 +300,24 @@ class ReleaseTests(ActionTestCase):
             goat.release("5", "review", "merge-review", "h", risk="none")
         self.assertEqual(client.writes, [])
 
+    def test_review_releases_to_suggestion_review_with_a_risk(self):
+        client, goat = self.claimed(stage="review")
+        run = goat.release("5", "review", "suggestion-review", "suggestions for the owner", risk="low")
+        self.assertEqual(run["outcome"], "gate")
+        item = self.load(client)
+        self.assertEqual((item.status, item.goat_status, item.risk), ("review", "suggestion-review", "low"))
+        self.assertIn("approve or deny each review suggestion", client.comment_bodies(5)[-1])
+
+    def test_suggestion_review_needs_a_risk_the_review_role_and_the_review_stage(self):
+        client, goat = self.claimed(stage="review")
+        for kwargs in ({"stage": "review"}, {"stage": "implement", "risk": "low"}):
+            with self.assertRaises(GoatError):
+                goat.release("5", kwargs.pop("stage"), "suggestion-review", "h", **kwargs)
+        client, goat = self.claimed(stage="implement")
+        with self.assertRaises(GoatError):
+            goat.release("5", "review", "suggestion-review", "h")
+        self.assertEqual(client.writes, [])
+
     def test_question_and_chat_outcomes(self):
         client, goat = self.claimed()
         self.assertEqual(goat.release("5", "plan", "answer-question", "q")["outcome"], "question")

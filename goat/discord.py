@@ -5,8 +5,8 @@ anyone who has it can post to the channel. This module never prints it, never pu
 file is never committed. A webhook lets each message carry its own name, so Maya, Theo and Priya each post as
 themselves.
 
-The bot token (DISCORD_BOT_TOKEN, same file, same rules) is only used to read the approvals channel and to answer
-in it (goat/inbox.py decides what a message means). It is never printed or put in an error message either.
+The bot token (DISCORD_BOT_TOKEN, same file, same rules) is only used to read the approvals channel (and the research
+channel, for review suggestion decisions only) and to answer in it (goat/inbox.py decides what a message means). It is never printed or put in an error message either.
 
 Safety, by design:
 - Every message sets `allowed_mentions` to none, so text from an issue title can never ping @everyone or a role.
@@ -35,6 +35,9 @@ GUILD_KEY = "DISCORD_GUILD_ID"
 OWNER_KEY = "DISCORD_OWNER_USER_ID"
 APPROVALS_KEY = "DISCORD_CHANNEL_APPROVALS"
 APPROVALS_CHANNEL_NAME = "approvals"
+# The research channel, read by the bot for review suggestion decisions (goat/suggestions.py).
+RESEARCH_CHANNEL_KEY = "DISCORD_CHANNEL_RESEARCH"
+RESEARCH_CHANNEL_NAME = "research"
 API = "https://discord.com/api/v10"
 # Application flag bits: Message Content Intent is on for the app (limited = a bot that is not verified).
 MESSAGE_CONTENT_FLAGS = (1 << 18) | (1 << 19)

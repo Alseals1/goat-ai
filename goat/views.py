@@ -32,6 +32,10 @@ def waiting_hint(goat_status):
         return "please confirm or change the size (labels size:S to size:XL), then set the label goat:approved."
     if fb.same_label(goat_status, fb.PLAN_REVIEW):
         return "please review the plan, then set the label goat:approved, or comment and set goat:ready to send it back."
+    if fb.same_label(goat_status, fb.SUGGESTION_REVIEW):
+        return ("please approve or deny each review suggestion in Discord (`approve <number> F3`, `deny <number> F4`), "
+                "or on GitHub: comment which to apply and swap the labels to stage:implement and goat:ready, or set "
+                "goat:merge-review to skip them all.")
     if fb.same_label(goat_status, fb.MERGE_REVIEW):
         return "please review and merge the PR, or comment and swap the labels to stage:implement and goat:ready."
     if fb.same_label(goat_status, fb.STALLED):

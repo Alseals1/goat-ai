@@ -6,6 +6,7 @@ The owner types in the private approvals channel:
     approve 9                      approve a size or plan checkpoint
     send back 9: what to change    comment your note and send the issue back to the agent
     answer 9: your answer          answer an agent's question and let it continue
+    approve 9 F3 F5 / deny 9 F4    decide review suggestions one at a time (or `all`); goat/suggestions.py
     status                         what is waiting on you
     pause                          start no new agent until resume (goat/pause.py)
     stop                           pause, and interrupt the agents that are running
@@ -26,6 +27,9 @@ only does what was typed, and only when all of these hold:
 
 A merge is never done from Discord: merging a PR stays on GitHub. Every action leaves a note on the issue.
 pause, stop and resume name no issue and change no label: the coordinator does them (the control callback).
+
+A second Inbox can read the research channel in quiet mode: there it acts only on suggestion decisions and ignores
+every other message without a reply, because the Research agent and the project manager talk in that channel too.
 """
 
 import re
@@ -34,6 +38,7 @@ from collections import namedtuple
 from datetime import datetime, timezone
 
 from goat import board as fb
+from goat import suggestions as suggestion_review
 from goat import team
 from goat.config import ConfigError
 from goat.discord import DiscordError, clean
@@ -61,6 +66,7 @@ HELP_TEXT = ("here is what I understand:\n"
              "`approve 9` approves a size or plan checkpoint.\n"
              "`send back 9: what to change` sends it back to the agent with your note.\n"
              "`answer 9: your answer` answers an agent's question.\n"
+             "`approve 9 F3 F5` or `deny 9 F4` decides review suggestions (`all` for every one).\n"
              "`status` lists what waits on you.\n"
              "`pause` starts no new agent until you type `resume`; `stop` also interrupts the agents running now.\n"
              "Merging a PR always happens on GitHub.")
@@ -83,6 +89,10 @@ VERBS = (("start", re.compile(r"^start\b(.*)$", re.IGNORECASE | re.DOTALL)),
          ("approve", re.compile(r"^approved?\b(.*)$", re.IGNORECASE | re.DOTALL)),
          ("send_back", re.compile(r"^send[\s_-]*back\b(.*)$", re.IGNORECASE | re.DOTALL)),
          ("answer", re.compile(r"^answer\b(.*)$", re.IGNORECASE | re.DOTALL)))
+# approve 12 F3 F5, deny 12 F4, approve #12: F3, F5, deny 12 all. Checked before the plain verbs, because a bare
+# `approve 12` is a gate approval.
+SUGGESTION_DECISION = re.compile(r"^(approve|approved|deny|denied|reject|rejected)\s+#?(\d{1,%d})\s*[:\-–—]?\s*"
+                                 r"(all|F\d+(?:\s*(?:,|&|\band\b)?\s*F\d+)*)\s*[.!]*$" % 7, re.IGNORECASE)
 NUMBER_AND_TEXT = re.compile(r"^#?(\d{1,%d})(?:\s*[:\-–—]\s*|\s+|$)(.*)$" % MAX_NUMBER_DIGITS, re.DOTALL)
 
 
@@ -101,6 +111,11 @@ def parse(content):
     for kind, pattern in CONTROL_WORDS:
         if pattern.match(text):
             return Command(kind, None, "")
+    decision = SUGGESTION_DECISION.match(text)
+    if decision:
+        verdict = "approved" if decision.group(1).lower().startswith("approve") else "denied"
+        ids = "ALL" if decision.group(3).lower() == "all" else " ".join(re.findall(r"F\d+", decision.group(3).upper()))
+        return Command("suggestions", int(decision.group(2)), "{} {}".format(verdict, ids))
     for kind, pattern in VERBS:
         match = pattern.match(text)
         if not match:
@@ -143,7 +158,11 @@ def link(item):
 def refuse(item, command, status):
     """Why the command does not apply to an issue in this status."""
     here = "#{} is at {}.".format(item.id, fb.display(status) or "no goat status")
-    if fb.same_label(status, fb.MERGE_REVIEW):
+    if fb.same_label(status, fb.SUGGESTION_REVIEW):
+        if command.kind == "approve":
+            return here + " Decide each review suggestion: `approve {n} F3`, `deny {n} F4`, or `approve {n} all`.".format(
+                n=item.id)
+    elif fb.same_label(status, fb.MERGE_REVIEW):
         if command.kind == "approve":
             return here + " Merging happens on GitHub: review and merge the PR there. To send it back, use `send back {}: what to change`.".format(item.id)
     elif fb.same_label(status, fb.ANSWER_QUESTION):
@@ -158,7 +177,8 @@ def refuse(item, command, status):
         return here + " It is waiting for an agent, not for you."
     only = {"approve": "`approve` is for size and plan checkpoints.",
             "answer": "`answer` is for questions an agent asked.",
-            "send_back": "`send back` is for size, plan and merge checkpoints."}[command.kind]
+            "send_back": "`send back` is for size, plan, suggestion and merge checkpoints.",
+            "suggestions": "`approve 9 F3` and `deny 9 F4` are for review suggestions."}[command.kind]
     return "{} {}".format(here, only)
 
 
@@ -278,8 +298,13 @@ def apply(command, found, problems, shared, owner, now):
         return do_approve(client, item, shared, owner)
     if command.kind == "send_back" and (fb.same_label(status, fb.TIER_REVIEW) or fb.same_label(status, fb.PLAN_REVIEW)):
         return do_note_and_ready(client, item, command, shared, owner)
-    if command.kind == "send_back" and fb.same_label(status, fb.MERGE_REVIEW):
+    if command.kind == "send_back" and (fb.same_label(status, fb.MERGE_REVIEW)
+                                        or fb.same_label(status, fb.SUGGESTION_REVIEW)):
         return do_note_and_ready(client, item, command, shared, owner, stage="implement")
+    if command.kind == "suggestions" and fb.same_label(status, fb.SUGGESTION_REVIEW):
+        verdict, ids = command.text.split(" ", 1)
+        decision = suggestion_review.decide(client, item, ids.split(), verdict, owner)
+        return Outcome(decision.text, decision.run_turn)
     if command.kind == "answer" and fb.same_label(status, fb.ANSWER_QUESTION):
         return do_note_and_ready(client, item, command, shared, owner)
     return Outcome(refuse(item, command, status) + " Nothing changed.", False)
@@ -316,7 +341,8 @@ class Inbox:
     pause_line() -> "" or a line that says the coordinator is paused, for the status reply."""
 
     def __init__(self, bot, owner_id, resolve_channel, locate, waiting, reply, save, shared, owner, log,
-                 wall=time.time, clock=time.monotonic, started=None, control=None, pause_line=None):
+                 wall=time.time, clock=time.monotonic, started=None, control=None, pause_line=None,
+                 state_key="inbox", quiet=False, missing_text=None):
         self.bot = bot
         self.owner_id = str(owner_id)
         self.resolve_channel = resolve_channel
@@ -338,6 +364,12 @@ class Inbox:
         self.next_resolve = 0.0
         self.last_problem = None
         self.told_about_content = False
+        # Where the cursor lives in the coordinator state, so two inboxes never share one.
+        self.state_key = state_key
+        # Quiet: act only on suggestion decisions, and ignore everything else without a reply (the research channel).
+        self.quiet = quiet
+        self.missing_text = missing_text or ("no private #approvals channel found, so replies from Discord are off. "
+                                             "See the README, section Discord.")
 
     def is_due(self):
         return self.clock() >= self.next_poll
@@ -360,7 +392,7 @@ class Inbox:
             self.problem(str(error))
             return False
         if not self.channel_id:
-            self.problem("no private #approvals channel found, so replies from Discord are off. See the README, section Discord.")
+            self.problem(self.missing_text)
             return False
         return True
 
@@ -371,17 +403,17 @@ class Inbox:
             return False
         run_turn = False
         try:
-            cursor = state.setdefault("inbox", {}).get("after")
+            cursor = state.setdefault(self.state_key, {}).get("after")
             if cursor is None:
                 # The first look reads the last few minutes, so a message typed just before we started listening gets
                 # an answer ("I was not listening yet") instead of silence. Those messages are never run.
-                cursor = state["inbox"]["after"] = snowflake_at(self.started - MAX_AGE_SECONDS)
+                cursor = state[self.state_key]["after"] = snowflake_at(self.started - MAX_AGE_SECONDS)
                 self.save(state)
             for _ in range(MAX_PAGES):
                 messages = self.bot.messages_after(self.channel_id, cursor, PAGE_SIZE)
                 self.problem_cleared()
                 for message in messages:
-                    cursor = state["inbox"]["after"] = str(message["id"])
+                    cursor = state[self.state_key]["after"] = str(message["id"])
                     self.save(state)
                     run_turn = self.handle_message(message, state) or run_turn
                 if len(messages) < PAGE_SIZE:
@@ -407,6 +439,10 @@ class Inbox:
             return False
         message_id = str(message["id"])
         content = message.get("content") or ""
+        if self.quiet:
+            early = parse(content)
+            if early is None or early.kind != "suggestions":
+                return False
         if not content.strip():
             if not self.told_about_content:
                 self.told_about_content = True
@@ -462,3 +498,20 @@ class Inbox:
             self.reply(text, message_id)
         except DiscordError as error:
             self.log("Discord inbox: could not reply: {}".format(error))
+
+
+class Inboxes:
+    """Several inboxes (the approvals channel, and the research channel for suggestions) polled as one."""
+
+    def __init__(self, members):
+        self.members = [member for member in members if member is not None]
+
+    def is_due(self):
+        return any(member.is_due() for member in self.members)
+
+    def poll(self, state):
+        run_turn = False
+        for member in self.members:
+            if member.is_due():
+                run_turn = member.poll(state) or run_turn
+        return run_turn

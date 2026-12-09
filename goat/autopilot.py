@@ -54,7 +54,7 @@ DEFAULT_ROLE_CAPS = {QA_ROLE: 1, PM_ROLE: 1}
 MODELS = {QA_ROLE: "sonnet", PM_ROLE: "opus"}
 
 # Issues waiting on a person do not count as in flight: the pipeline keeps moving around them.
-WAITING_ON_PERSON = (fb.ANSWER_QUESTION, fb.CHAT_WITH_AGENT, fb.STALLED)
+WAITING_ON_PERSON = (fb.ANSWER_QUESTION, fb.CHAT_WITH_AGENT, fb.STALLED, fb.SUGGESTION_REVIEW)
 
 # Hidden first lines of the autopilot's comments.
 APPROVED_MARKER = "<!-- goat:autopilot-approved -->"

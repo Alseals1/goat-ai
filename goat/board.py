@@ -34,18 +34,20 @@ ANSWER_QUESTION = "answer-question"
 TIER_REVIEW = "tier-review"
 PLAN_REVIEW = "plan-review"
 MERGE_REVIEW = "merge-review"
+# Review found no must fix but has suggestions: the owner approves or denies each one (goat/suggestions.py).
+SUGGESTION_REVIEW = "suggestion-review"
 # A headless agent asks for a live discussion. The developer resumes its session with `goat.py chat`.
 CHAT_WITH_AGENT = "chat"
 # Set by the cleanup (goat/cleanup.py) after it removes a Done item's local worktrees and branches.
 DONE = "done"
 # Set by the coordinator (goat/coordinator.py) when agents ran on an issue twice and changed nothing. Agents never set it.
 STALLED = "stalled"
-GOAT_STATUSES = (READY, WORKING, ANSWER_QUESTION, CHAT_WITH_AGENT, TIER_REVIEW, PLAN_REVIEW, MERGE_REVIEW, APPROVED,
-                 STALLED, DONE)
+GOAT_STATUSES = (READY, WORKING, ANSWER_QUESTION, CHAT_WITH_AGENT, TIER_REVIEW, PLAN_REVIEW, SUGGESTION_REVIEW,
+                 MERGE_REVIEW, APPROVED, STALLED, DONE)
 
 # The statuses an agent may set when it releases an item.
-RELEASE_STATUSES = (READY, ANSWER_QUESTION, CHAT_WITH_AGENT, TIER_REVIEW, PLAN_REVIEW, MERGE_REVIEW)
-GATES = (TIER_REVIEW, PLAN_REVIEW, MERGE_REVIEW)
+RELEASE_STATUSES = (READY, ANSWER_QUESTION, CHAT_WITH_AGENT, TIER_REVIEW, PLAN_REVIEW, SUGGESTION_REVIEW, MERGE_REVIEW)
+GATES = (TIER_REVIEW, PLAN_REVIEW, SUGGESTION_REVIEW, MERGE_REVIEW)
 # Statuses where a person must act. The coordinator @mentions the owner when an item reaches one.
 WAITS_FOR_PERSON = (ANSWER_QUESTION, CHAT_WITH_AGENT, STALLED) + GATES
 
@@ -378,12 +380,13 @@ def all_labels():
         CHAT_WITH_AGENT: "Waiting for a person: run `goat.py chat <number>`",
         TIER_REVIEW: "Waiting for a person: confirm the size, then set goat:approved",
         PLAN_REVIEW: "Waiting for a person: review the plan, then set goat:approved",
+        SUGGESTION_REVIEW: "Waiting for a person: approve or deny each review suggestion",
         MERGE_REVIEW: "Waiting for a person: review and merge the PR",
         STALLED: "Stopped: agents ran twice and changed nothing. Check the log, then set goat:ready to retry",
         DONE: "G.O.A.T. cleaned up this issue",
     }
     goat_colors = {READY: "fbca04", WORKING: "1d76db", APPROVED: "0e8a16", ANSWER_QUESTION: "d93f0b", CHAT_WITH_AGENT: "d93f0b",
-                   TIER_REVIEW: "e99695", PLAN_REVIEW: "e99695", MERGE_REVIEW: "e99695", STALLED: "b60205", DONE: "ededed"}
+                   TIER_REVIEW: "e99695", PLAN_REVIEW: "e99695", SUGGESTION_REVIEW: "e99695", MERGE_REVIEW: "e99695", STALLED: "b60205", DONE: "ededed"}
     for name in GOAT_STATUSES:
         labels.append((goat_label(name), goat_colors[name], goat_descriptions[name]))
     for size in SIZES:

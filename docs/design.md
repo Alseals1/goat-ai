@@ -8,7 +8,7 @@ G.O.A.T. AI keeps every task in a GitHub Issue. Agents carry a task through four
 2. **Intake** (Sonnet) restates the task, proposes a size, and stops at `goat:tier-review`.
 3. **Plan** (Opus) writes a spec and a plan. For sizes M, L and XL, or when the plan touches an always-gate area (a database migration, auth or permissions, CI or deploy settings, a new dependency), it stops at `goat:plan-review`. An XL task is split instead of planned.
 4. **Implement** (Sonnet for S and M, Opus for L and XL) works in its own git worktree on a `goat/<number>-<slug>` branch and opens a draft PR. Size L is built as stacked PRs.
-5. **Review** (Opus, in a fresh session) reads the diff and the CI checks. It either sends fixes back to Implement (at most two rounds, then it asks a question) or marks the PR ready and stops at `goat:merge-review`. Either way it scores the PR's merge risk (below).
+5. **Review** (Opus, in a fresh session) reads the diff and the CI checks. It either sends fixes back to Implement (at most two rounds, then it asks a question) or marks the PR ready. With suggestions the owner has not decided, it stops at `goat:suggestion-review` (see "Review suggestions"); otherwise at `goat:merge-review`. Either way it scores the PR's merge risk (below).
 6. **A person merges.** The coordinator notices and moves the issue to `stage:staging`.
 7. **A person closes the issue.** The coordinator then runs a retro, removes the local worktrees and branches, and sets `goat:done`. Now and then an aggregate retro turns many retro notes into improvement issues.
 8. **Whenever a person wants the app exercised,** they run `/goat-qa`. The QA agent starts the app on local services, walks it in a browser, and files bugs and UX or UI recommendations as `stage:discovery` issues. It is a side role like retro: no claim, no stage, never a gate.
@@ -55,6 +55,7 @@ A crashed agent leaves `goat:working` with a claim that eventually expires (10 m
 | --- | --- | --- | --- |
 | Size | `goat:tier-review`, the size label, the intake summary | Swap to `goat:approved` (change the `size:*` label first to override) | Comment, then swap to `goat:ready` |
 | Plan | `goat:plan-review`, the "Spec and plan" Doc section | Swap to `goat:approved` | Comment, then swap to `goat:ready` |
+| Suggestions | `goat:suggestion-review` and the suggestions in Discord (#research) | `approve 9 F3` or `deny 9 F4` per suggestion; on GitHub, comment which to apply and set `stage:implement` + `goat:ready`, or set `goat:merge-review` to skip all | Same: approved suggestions are the change request |
 | Merge | `goat:merge-review`, the review notes, a ready PR | Merge the PR; the coordinator moves the issue to `stage:staging` | Comment, then swap `stage:review` for `stage:implement` and `goat:merge-review` for `goat:ready` |
 | Question | `goat:answer-question` and the agent's comment | Answer in a comment, then swap to `goat:ready` | |
 | Chat | `goat:chat` and a comment with the resume command | Run `goat.py chat <number>` | |
@@ -74,6 +75,18 @@ The overall level is the highest of the three. A measure Review cannot judge cou
 `release --risk` sets the `risk:` label, and the CLI refuses a Review release to `merge-review` without it, and `--risk` from any other role. The Review agent runs in a fresh session and stops if it wrote the code, so the code is never scored by its author.
 
 **For now the score only informs.** Nothing branches on the label: the autopilot merges as before. The plan is to watch the scores on real PRs, then let the autopilot merge only `risk:low` and hold `medium` and `high` for the owner.
+
+## Review suggestions
+
+Only `must fix` findings send a PR back on Review's own say. Suggestions are the owner's call, one at a time (`goat/suggestions.py`).
+
+- **Where they stop.** A Review round with no `must fix` but at least one undecided suggestion releases to `goat:suggestion-review` (stage review), after `gh pr ready`. The CLI allows that status only from the Review agent with `--stage review`, and it needs `--risk` like merge review.
+- **Telling the owner.** Each turn, `tell_suggestions` reads each such issue in full, takes the `- **F5 suggestion** ...` lines from the newest "Review notes" Doc section, and posts the undecided ones once per round (the Doc comment id is remembered in `state["suggestions"]`) through the research webhook, or the dispatch webhook when there is none. The generic "waiting" message skips this status.
+- **Answers.** `approve 9 F3 F5`, `deny 9 F4`, `approve 9 all` in #approvals, or in #research, which a second, quiet Inbox reads with a cursor of its own (`state["inboxResearch"]`): there every other message is ignored without a reply, since Rae and Morgan talk in that channel. The same checks apply: the owner's account, a recent message, an open issue of theirs at suggestion review with no live claim, and IDs that are in the newest notes.
+- **Records.** Each answer is a comment starting `<!-- goat:suggestion-decision {json} -->` followed by a readable line, with no robot header. Decisions are read from the comments after the newest review notes, so a restart loses nothing and a new round starts fresh.
+- **Moving on.** When every suggestion has an answer: any approved, a "Change request" comment names the IDs to apply and to leave, then `stage:implement` + `goat:ready`. None approved: `goat:merge-review`, with no agent run; on autopilot the merge then proceeds as usual. The comment always goes before the labels.
+- **Rounds.** Review counts only its "Changes needed" rounds toward the cap of two, so owner-approved suggestions never push an issue into a question. Approved suggestions are `must fix` in the next round; denied ones are never raised again.
+- **Autopilot.** The coordinator never decides suggestions. An issue at suggestion review waits on a person, like a question, so it does not take an in-flight slot.
 
 ## Stalled issues and the health check
 

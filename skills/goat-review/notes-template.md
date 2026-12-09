@@ -7,7 +7,7 @@ This is the layout for everything the Review agent writes up: the Doc section, t
 The order is fixed. In round 1, drop the "Since round" section.
 
 ````markdown
-**<Ready for merge review | Changes needed>** · round <n> · <a> must fix, <b> suggestions · tests: <result> · CI: <result> · merge risk: <low | medium | high>
+**<Ready for merge review | Suggestions for the owner | Changes needed>** · round <n> · <a> must fix, <b> suggestions · tests: <result> · CI: <result> · merge risk: <low | medium | high>
 
 ## Since round <n - 1>
 
@@ -53,11 +53,11 @@ The order is fixed. In round 1, drop the "Since round" section.
 
 ## Field rules
 
-- **Headline.** Write `Ready for merge review` if no `must fix` is open. Otherwise write `Changes needed`. Tests read `N pass`, `N pass, M fail`, or `not run (<why>)`. CI reads `pass`, `fail (<check names>)`, `pending` or `none`.
+- **Headline.** Write `Changes needed` if a `must fix` is open. Otherwise write `Suggestions for the owner` if at least one suggestion the owner has not decided is listed, and `Ready for merge review` if not. Tests read `N pass`, `N pass, M fail`, or `not run (<why>)`. CI reads `pass`, `fail (<check names>)`, `pending` or `none`.
 - **Since round N.** List every finding that was open last round, one line each: `fixed`, or `not fixed` plus the reason. A fixed finding appears only here and leaves the Findings list.
 - **Merge risk.** The headline level is the highest of the three measures. A measure you could not judge is `high`, and its sentence says what you could not see. "To lower it" is advice and never blocks the PR. In the stack form, each PR's comment gives that PR's three measures and the stack's overall level.
 - **Acceptance criteria.** One line per criterion. The label is 3 to 8 words that name the criterion without repeating the spec. The proof is a test name or a file. A failing criterion points at its finding ID.
-- **Findings.** A single list with every `must fix` before any suggestion. Each entry carries the ID, the severity, `file:line`, the failure scenario, and "Do:". Missed implications and scope creep follow the same pattern, with their kind named first. If there are no findings, write "None."
+- **Findings.** A single list with every `must fix` before any suggestion. Each entry carries the ID, the severity, `file:line`, the failure scenario, and "Do:". Keep each suggestion on one line in the exact form `- **F5 suggestion** ...`: the coordinator reads that line to post it to the owner. A suggestion the owner denied is not listed again. Missed implications and scope creep follow the same pattern, with their kind named first. If there are no findings, write "None."
 - **How to verify.** The fewest steps a person at merge review needs to watch the change work.
 - **Also checked.** One short line per item. A problem found here is also a finding. If the plan or a handoff leaves the Review agent an open question, answer it with one more line here.
 - **Plain Markdown only.** Use headings, `-` and numbered lists, bold, links and fenced code. No tables and no `[x]` checkboxes, so the text looks identical in the Doc, on the issue and on the PR.

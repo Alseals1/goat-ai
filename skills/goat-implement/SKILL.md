@@ -22,7 +22,7 @@ Follow protocol sections 1, 3 and 4 with the role `implement`. Read the newest "
 
 ### 2. Is this rework?
 
-`goat.py show` prints a PR link when one exists. A PR link means the issue came back after review or merge review with changes requested. Read the newest "Review notes" in the Doc and the latest change requests in the comments. Then go through every open `must fix` finding (and every change request) one by one:
+`goat.py show` prints a PR link when one exists. A PR link means the issue came back after review or merge review with changes requested. Read the newest "Review notes" in the Doc and the latest change requests in the comments. Then go through every open `must fix` finding (and every change request) one by one. A "Change request: apply the approved review suggestions" comment is the owner's: treat each suggestion ID it approves like a `must fix`, and leave alone the IDs it says not to apply:
 
 - Open the code it names and check, in this session, whether the finding still holds on the current branch. Do not trust the reviewer's summary blindly.
 - If it holds, fix it, and fix nothing beyond what the finding asks.
