@@ -5,6 +5,7 @@ State lives on the issue, in labels and one hidden comment (see docs/design.md):
 - stage:<name>   the stage. discovery (backlog) -> intake -> plan -> implement -> review -> staging. A closed issue is done.
 - goat:<name>    what G.O.A.T. is doing or waiting for. No goat: label means G.O.A.T. never touches the issue.
 - size:S|M|L|XL, prio:<name>   size and priority.
+- risk:low|medium|high   the merge risk the Review agent scored for the PR. It only informs: nothing branches on it yet.
 - assignee       the owner. G.O.A.T. only works on issues assigned to the person whose `gh` login it uses.
 - milestone      a release or a phase. G.O.A.T. only shows it.
 - the "goat state" comment   claim, claim expiry, PR link and the short summary, as JSON in an HTML comment.
@@ -50,6 +51,10 @@ WAITS_FOR_PERSON = (ANSWER_QUESTION, CHAT_WITH_AGENT, STALLED) + GATES
 
 SIZES = ("S", "M", "L", "XL")
 
+# Merge risk, scored by the Review agent from three separate measures: potential damage, blast radius and behavioral
+# complexity. The overall level is the highest of the three, and a measure it cannot judge counts as high.
+RISK_LEVELS = ("low", "medium", "high")
+
 # When a person approves a gate, the item goes to the next stage's agent.
 NEXT_STAGE = {"intake": "plan", "plan": "implement"}
 
@@ -60,6 +65,7 @@ GOAT_PREFIX = "goat:"
 STAGE_PREFIX = "stage:"
 SIZE_PREFIX = "size:"
 PRIORITY_PREFIX = "prio:"
+RISK_PREFIX = "risk:"
 
 # Hidden first lines of G.O.A.T.'s comments.
 STATE_MARKER = "<!-- goat:state "
@@ -93,6 +99,10 @@ def size_label(size):
 
 def priority_label(priority):
     return PRIORITY_PREFIX + priority
+
+
+def risk_label(risk):
+    return RISK_PREFIX + risk
 
 
 # ---------- Goat state comment and doc comments ----------
@@ -193,6 +203,8 @@ class GoatItem:
     goat_status: str = ""
     size: str = ""
     priority: str = ""
+    # The merge risk label without its prefix, or "" when Review has not scored the PR.
+    risk: str = ""
     owner_ids: list = field(default_factory=list)
     milestone: str = ""
     claim: str = ""
@@ -235,6 +247,7 @@ class GoatItem:
             goat_status=with_prefix(GOAT_PREFIX),
             size=with_prefix(SIZE_PREFIX),
             priority=with_prefix(PRIORITY_PREFIX),
+            risk=with_prefix(RISK_PREFIX),
             owner_ids=list(raw.get("assignees") or []),
             milestone=raw.get("milestone") or "",
             claim=state.get("claim") or "",
@@ -287,8 +300,8 @@ class GoatItem:
         return str(user_id).lower() in [owner.lower() for owner in self.owner_ids]
 
 
-def label_changes(item, goat_status=None, stage=None, size=None, priority=None, clear_goat_status=False):
-    """The labels to add and to remove, so each label group (goat:, stage:, size:, prio:) keeps one value.
+def label_changes(item, goat_status=None, stage=None, size=None, priority=None, clear_goat_status=False, risk=None):
+    """The labels to add and to remove, so each label group (goat:, stage:, size:, prio:, risk:) keeps one value.
 
     Returns (add, remove). A label the issue already has is neither added nor removed.
     """
@@ -308,6 +321,9 @@ def label_changes(item, goat_status=None, stage=None, size=None, priority=None, 
     if priority is not None:
         wanted.append(priority_label(priority))
         groups.append(PRIORITY_PREFIX)
+    if risk is not None:
+        wanted.append(risk_label(risk))
+        groups.append(RISK_PREFIX)
     remove = [name for name in item.labels if name.startswith(tuple(groups)) and name not in wanted]
     add = [name for name in wanted if name not in item.labels]
     return add, remove
@@ -374,4 +390,12 @@ def all_labels():
         labels.append((size_label(size), "5319e7", "Size {}: sets the gates and the model".format(size)))
     for name in PRIORITY_ORDER:
         labels.append((priority_label(name), "b60205" if name == "blocker" else "f9d0c4", "Priority: {}".format(name)))
+    risk_descriptions = {
+        "low": "Merge risk low: small damage, small reach, simple change (scored by the Review agent)",
+        "medium": "Merge risk medium: one measure is medium (see the review notes)",
+        "high": "Merge risk high: one measure is high or could not be judged (see the review notes)",
+    }
+    risk_colors = {"low": "c2e0c6", "medium": "fef2c0", "high": "f9a8a8"}
+    for name in RISK_LEVELS:
+        labels.append((risk_label(name), risk_colors[name], risk_descriptions[name]))
     return labels

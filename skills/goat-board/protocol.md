@@ -132,12 +132,14 @@ Releasing ends your turn on the issue. Three steps, in this order:
 3. **Release** with a handoff note for whoever acts next:
 
    ```sh
-   python3 ~/.goat-ai/goat.py release <number> --stage <stage> --goat-status <status> [--size S|M|L|XL] [--pr <url>] --file - <<'EOF'
+   python3 ~/.goat-ai/goat.py release <number> --stage <stage> --goat-status <status> [--size S|M|L|XL] [--pr <url>] [--risk low|medium|high] --file - <<'EOF'
    <handoff note>
    EOF
    ```
 
-   This posts the handoff as a comment (mentioning the assignee when a person must act), sets the `stage:`, `goat:` and `size:` labels, saves the PR link, clears your claim, and stores a run record with token use on this machine (section 12). It prints that record.
+   `--risk` is for the Review agent only, and required when it releases to `merge-review`. Any other role that passes it is refused.
+
+   This posts the handoff as a comment (mentioning the assignee when a person must act), sets the `stage:`, `goat:`, `size:` and `risk:` labels, saves the PR link, clears your claim, and stores a run record with token use on this machine (section 12). It prints that record.
 
 If `release` fails after posting the handoff, your claim stays. Run the same command again: the handoff is not posted twice.
 

@@ -8,7 +8,7 @@ G.O.A.T. AI keeps every task in a GitHub Issue. Agents carry a task through four
 2. **Intake** (Sonnet) restates the task, proposes a size, and stops at `goat:tier-review`.
 3. **Plan** (Opus) writes a spec and a plan. For sizes M, L and XL, or when the plan touches an always-gate area (a database migration, auth or permissions, CI or deploy settings, a new dependency), it stops at `goat:plan-review`. An XL task is split instead of planned.
 4. **Implement** (Sonnet for S and M, Opus for L and XL) works in its own git worktree on a `goat/<number>-<slug>` branch and opens a draft PR. Size L is built as stacked PRs.
-5. **Review** (Opus, in a fresh session) reads the diff and the CI checks. It either sends fixes back to Implement (at most two rounds, then it asks a question) or marks the PR ready and stops at `goat:merge-review`.
+5. **Review** (Opus, in a fresh session) reads the diff and the CI checks. It either sends fixes back to Implement (at most two rounds, then it asks a question) or marks the PR ready and stops at `goat:merge-review`. Either way it scores the PR's merge risk (below).
 6. **A person merges.** The coordinator notices and moves the issue to `stage:staging`.
 7. **A person closes the issue.** The coordinator then runs a retro, removes the local worktrees and branches, and sets `goat:done`. Now and then an aggregate retro turns many retro notes into improvement issues.
 8. **Whenever a person wants the app exercised,** they run `/goat-qa`. The QA agent starts the app on local services, walks it in a browser, and files bugs and UX or UI recommendations as `stage:discovery` issues. It is a side role like retro: no claim, no stage, never a gate.
@@ -23,6 +23,7 @@ Agents never approve a gate, answer a question or merge. The gate rules live in 
 | Stage | One `stage:*` label. A closed issue is done |
 | Status (what it waits on) | At most one `goat:*` label. No `goat:` label means G.O.A.T. ignores the issue |
 | Size and priority | `size:*` and `prio:*` labels |
+| Merge risk | One `risk:*` label, set by Review |
 | Owner | The assignee. G.O.A.T. only works on issues assigned to the `gh` user |
 | Grouping | The milestone. G.O.A.T. shows it, and `add` can set it |
 | Identity | The issue number. Branches are `goat/<number>-<slug>` |
@@ -59,6 +60,20 @@ A crashed agent leaves `goat:working` with a claim that eventually expires (10 m
 | Chat | `goat:chat` and a comment with the resume command | Run `goat.py chat <number>` | |
 
 When an agent hands an issue to a person, its comment ends with an @mention of the assignee. While agents use your own `gh` login GitHub does not notify you about your own comments, so the mention is only a visible marker; a separate bot login for the agents makes it a real notification (see "Open decisions").
+
+## Merge risk
+
+Review findings say what is wrong with a change. Merge risk says what could go wrong if it merged, which is a separate question. The Review agent scores three separate measures, each low, medium or high with one sentence of evidence:
+
+- **Potential damage:** how much the code matters if it breaks (payments or auth against a docs page).
+- **Blast radius:** what else it can reach (callers, screens, data), and whether it is a one-way door such as a database migration or a deleted column.
+- **Behavioral complexity:** not size. Ordering, concurrency, state machines and algorithm changes are complex even when small.
+
+The overall level is the highest of the three. A measure Review cannot judge counts as high: unknown is never low. A stack is scored per PR and as a whole. The notes also say what would lower the level, if anything would.
+
+`release --risk` sets the `risk:` label, and the CLI refuses a Review release to `merge-review` without it, and `--risk` from any other role. The Review agent runs in a fresh session and stops if it wrote the code, so the code is never scored by its author.
+
+**For now the score only informs.** Nothing branches on the label: the autopilot merges as before. The plan is to watch the scores on real PRs, then let the autopilot merge only `risk:low` and hold `medium` and `high` for the owner.
 
 ## Stalled issues and the health check
 

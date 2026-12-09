@@ -20,6 +20,7 @@ Refer to an issue by number: `14`, `#14`, or its link.
 | Label `goat:<name>` | The status: who or what the issue is waiting on (see the status table below). An issue with no `goat:` label is not a G.O.A.T. issue and is left alone. |
 | Label `size:S` to `size:XL` | The size, which decides the gates and the model |
 | Label `prio:<name>` | Priority: blocker, first, next, later, last, best-effort |
+| Label `risk:low`, `risk:medium`, `risk:high` | The merge risk the Review agent scored for the PR (see the goat-review skill). It informs people; nothing acts on it yet |
 | Assignee | The owner. Only the assignee's agents work on the issue. |
 | Milestone | A release or phase, shown for information only |
 | The "G.O.A.T. state" comment | Holds the claim (role and session), when it expires, the PR link and a short summary. The tool maintains it: never edit it. |
@@ -93,7 +94,7 @@ Every command has `--help` with an example.
 | `post <item> --kind <kind> --file -` | Posts Markdown as a comment |
 | `doc <item> --title <title> --file -` | Adds a section to the issue's Doc |
 | `summary <item> --file -` | Saves the short summary |
-| `release <item> --stage <stage> --goat-status <status> --file -` | Posts the handoff and gives the issue up |
+| `release <item> --stage <stage> --goat-status <status> --file -` | Posts the handoff and gives the issue up. Review adds `--risk low\|medium\|high`, which it must give when it releases to `merge-review` |
 
 Only the goat-intake, goat-plan, goat-implement and goat-review skills run these, following `skills/goat-board/protocol.md`. Any other agent must not.
 

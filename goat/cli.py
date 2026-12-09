@@ -439,6 +439,7 @@ def command_release(args):
         summary=read_file(args.summary) if args.summary else None,
         size=args.size,
         pr_url=args.pr,
+        risk=args.risk,
     )
     print(json.dumps(run, indent=2))
 
@@ -702,6 +703,8 @@ def build_parser():
     release.add_argument("--summary", help="short summary, Markdown file (2,000 characters at most)")
     release.add_argument("--size", choices=("S", "M", "L", "XL"))
     release.add_argument("--pr", help="PR link, kept in the state comment")
+    release.add_argument("--risk", choices=fb.RISK_LEVELS,
+                         help="Review agent only: the merge risk label (required with --goat-status merge-review)")
     return parser
 
 

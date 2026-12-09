@@ -145,6 +145,7 @@ def show_markdown(item, now, brief=False):
         "- Goat status: {}".format(item.goat_status or "none"),
         "- Size: {}".format(item.size or "none"),
         "- Priority: {}".format(item.priority or "none"),
+        "- Merge risk: {}".format(item.risk or "not scored"),
         "- Assignee: {}".format(", ".join(item.owner_ids) or "none"),
         "- Milestone: {}".format(item.milestone or "none"),
         "- Claim: {}".format(claim),

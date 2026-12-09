@@ -37,6 +37,7 @@ def item_data(item, now):
         "goatStatus": or_none(item.goat_status),
         "size": or_none(item.size),
         "priority": or_none(item.priority),
+        "risk": or_none(item.risk),
         "assignees": item.owner_ids,
         "milestone": or_none(item.milestone),
         "claim": claim_data(item, now),

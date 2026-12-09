@@ -66,6 +66,24 @@ Check the change against each point below. On a large diff, you may give each po
 - **Scope creep.** Changes that no criterion or plan step calls for. Report them only if they add review risk, and say what the risk is.
 - **Cause or symptom** (bug issues only). Does the change fix the root cause, or just hide the symptom?
 
+### 4b. Score the merge risk
+
+Findings say what is wrong. Merge risk says what could go wrong once this merges. Score it every round, whatever the verdict, as three separate measures. Each gets `low`, `medium` or `high` and one sentence of evidence from the diff (a file, a caller, a table):
+
+| Measure | Low | Medium | High |
+| --- | --- | --- | --- |
+| **Potential damage**: how much it matters if this breaks | Docs, copy, tests, dev tooling, an isolated screen | A normal feature path; a bug would annoy users but loses nothing | Money, auth or permissions, user data, shared libraries, anything that can lose or leak data |
+| **Blast radius**: what else it reaches, and can it be undone | One module, no other callers, revert is clean | Several callers or screens, or shared types; revert is clean | Widely shared code, or a one-way door: a migration, deleted or renamed data, a public API or schema change, a stored format change |
+| **Behavioral complexity**: not size | Straight-line code, a rename, config | New branches or error paths that tests cover | Ordering, concurrency, caching, retries, state machines, algorithm changes, timing, anything the tests do not exercise |
+
+Rules:
+
+- **Overall = the highest of the three.**
+- **Unknown is high.** If you cannot judge a measure (you could not see the callers, the tests do not reach it), score it `high` and say what you could not see.
+- **A PR stack:** score each PR, and give the stack an overall level (the highest of its PRs).
+- **What would lower it.** If a concrete change to the same work would drop the overall level (split out the migration, add a test for the retry path, keep the old column one release), name it in one line. If nothing would, write "None". This is advice, not a finding: it does not block.
+- The risk does not change the verdict. A `high` PR with no `must fix` is still `Ready for merge review`; the score tells the person how hard to look.
+
 ### 5. Filter the findings
 
 A finding survives only if both of these are true.
@@ -98,16 +116,16 @@ Put these in place, in this order:
 
 1. The Doc section, via `doc --title "Review notes (round <n>)" --file -`, holding the full notes for all PRs.
 2. An issue comment, via `goat.py post <issue number> --kind note --file -`, with the same full notes.
-3. The summary, via `summary --file -`: the verdict line, plus each `must fix` ID with a short label.
-4. The handoff note for `release`: keep it brief. Name the Doc section and the `must fix` IDs. Do not paste the notes.
+3. The summary, via `summary --file -`: the verdict line (it carries the merge risk), plus each `must fix` ID with a short label.
+4. The handoff note for `release`: keep it brief. Name the Doc section, the `must fix` IDs and the overall merge risk. Do not paste the notes.
 
-Then pick the `release <issue number>` flags by verdict (the handoff goes in through `--file -`):
+Then pick the `release <issue number>` flags by verdict (the handoff goes in through `--file -`). Always add `--risk <overall level>`: it sets the `risk:` label. `goat.py` refuses a release to `merge-review` without it.
 
 | Verdict | Release |
 | --- | --- |
-| Changes needed | `--stage implement --goat-status ready`. The run record outcome is `sent-back`. |
-| Ready | Run `gh pr ready <number>` for every PR (this takes it out of draft). Then release with `--stage review --goat-status merge-review`. In autopilot this is the go-ahead to merge: never choose it with a `must fix` open or a check failing because of this change. A pending check is fine: the coordinator waits for it. |
+| Changes needed | `--stage implement --goat-status ready --risk <level>`. The run record outcome is `sent-back`. |
+| Ready | Run `gh pr ready <number>` for every PR (this takes it out of draft). Then release with `--stage review --goat-status merge-review --risk <level>`. In autopilot this is the go-ahead to merge: never choose it with a `must fix` open or a check failing because of this change. A pending check is fine: the coordinator waits for it. |
 
 ### 10. Tell the developer
 
-State the verdict and what comes next: `/goat-implement <issue number>` for fixes, or merge review on GitHub (in autopilot: the coordinator merges once the checks are green, then QA runs). Once the PR is merged, the coordinator moves the issue to `stage:staging`, and a person closes the issue when the work is done.
+State the verdict and the merge risk, and what comes next: `/goat-implement <issue number>` for fixes, or merge review on GitHub (in autopilot: the coordinator merges once the checks are green, then QA runs). Once the PR is merged, the coordinator moves the issue to `stage:staging`, and a person closes the issue when the work is done.
