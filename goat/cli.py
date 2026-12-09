@@ -22,7 +22,7 @@ import re
 import sys
 
 from goat import board as fb
-from goat import autopilot, chat, coordinator, doctor, exit_codes, health, retro_facts, retros, setup, team, views, views_json
+from goat import autopilot, chat, coordinator, doctor, exit_codes, health, retro_facts, retros, setup, suggestions, team, views, views_json
 from goat.actions import POST_KINDS, Goat, GoatError, refuse_ready_when_headless, utc_now
 from goat.cleanup import clean_up
 from goat.config import REPO_ROOT, ConfigError, load_board, load_shared, main_checkout, project_env
@@ -334,6 +334,29 @@ def command_research_say(args):
     for part in parts:
         webhook.send(username, part)
     print("Posted {} message(s) to the research channel as {}.".format(len(parts), username))
+
+
+def command_suggestions(args):
+    """Review agent only: posts non-blocking suggestions on the issue and on its PR, and tells the owner in Discord.
+    A suggestion never sends the issue back and never changes a label. The owner decides in #approvals with
+    `approve S1 on <issue>` or `deny S1 on <issue>: reason`."""
+    found = suggestions.parse(read_file(args.file))
+    text = suggestions.render(args.issue, args.pr, found)
+    goat = make_goat(args)
+    goat.client.create_comment(args.issue, text)
+    goat.client.create_comment(args.pr, text)
+    print("Posted {} suggestion(s) on #{} and PR #{}.".format(len(found), args.issue, args.pr))
+    webhook = discord_client.from_settings(discord_client.settings())
+    if webhook is None:
+        print("No {} in {}: nothing sent to Discord.".format(discord_client.WEBHOOK_KEY, discord_client.ENV_FILE))
+        return 0
+    listed = "; ".join("{} {}".format(item.id, item.title) for item in found)
+    message = ("Review suggestions for #{} (PR #{}), not must-fix: {}. Decide in #approvals: `approve S1 on {}` "
+               "or `deny S1 on {}: reason`.").format(args.issue, args.pr, listed, args.issue, args.issue)
+    try:
+        webhook.send(team.signature(load_shared(), "review"), message)
+    except discord_client.DiscordError as error:
+        print("Discord: could not send ({}). The suggestions are on GitHub.".format(error))
 
 
 def command_version(args):
@@ -686,6 +709,12 @@ def build_parser():
     research_say.add_argument("--as", dest="role", required=True, choices=("research", "pm"),
                               help="who says it: research (Rae) or pm (Morgan)")
     research_say.add_argument("--file", required=True, help="Markdown file, or - for stdin")
+    suggest = add("suggestions", command_suggestions,
+                  "Review agent only: post non-blocking suggestions on the issue and its PR, and tell the owner in Discord",
+                  heredoc("suggestions --issue 92 --pr 96 --file -"), item=False)
+    suggest.add_argument("--issue", required=True, type=int, help="the G.O.A.T. issue number")
+    suggest.add_argument("--pr", required=True, type=int, help="the pull request number")
+    suggest.add_argument("--file", required=True, help="Markdown file, or - for stdin: ### S1: title, then the body")
     add("version", command_version, "print G.O.A.T. version and commit", GOAT + " version", item=False)
     add("update", command_update, "move this G.O.A.T. install to the newest release tag", GOAT + " update", item=False)
     add("rules", command_rules, "print the shared gates and leases (goat-config.json)", GOAT + " rules", item=False)

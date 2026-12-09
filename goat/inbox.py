@@ -34,7 +34,7 @@ from collections import namedtuple
 from datetime import datetime, timezone
 
 from goat import board as fb
-from goat import team
+from goat import suggestions, team
 from goat.config import ConfigError
 from goat.discord import DiscordError, clean
 from goat.github import GitHubError
@@ -61,6 +61,7 @@ HELP_TEXT = ("here is what I understand:\n"
              "`approve 9` approves a size or plan checkpoint.\n"
              "`send back 9: what to change` sends it back to the agent with your note.\n"
              "`answer 9: your answer` answers an agent's question.\n"
+             "`approve S1 on 9` makes a review suggestion a backlog issue; `deny S1 on 9: reason` declines it.\n"
              "`status` lists what waits on you.\n"
              "`pause` starts no new agent until you type `resume`; `stop` also interrupts the agents running now.\n"
              "Merging a PR always happens on GitHub.")
@@ -69,6 +70,8 @@ USAGE = {
     "approve": "`approve` takes only the issue number, like `approve 9`. To add a note, use `send back 9: what to change`.",
     "send_back": "`send back` needs the issue number and your note, like `send back 9: add a skip button`.",
     "answer": "`answer` needs the issue number and your answer, like `answer 9: yes, use Birmingham`.",
+    "suggestion": "A review suggestion is decided with its id and the issue, like `approve S1 on 9` or "
+                  "`deny S1 on 9: not now`. Approve takes no note.",
 }
 
 STATUS_WORDS = re.compile(r"^(?:status|what'?s waiting|waiting)\s*[?.!]*$", re.IGNORECASE)
@@ -84,6 +87,9 @@ VERBS = (("start", re.compile(r"^start\b(.*)$", re.IGNORECASE | re.DOTALL)),
          ("send_back", re.compile(r"^send[\s_-]*back\b(.*)$", re.IGNORECASE | re.DOTALL)),
          ("answer", re.compile(r"^answer\b(.*)$", re.IGNORECASE | re.DOTALL)))
 NUMBER_AND_TEXT = re.compile(r"^#?(\d{1,%d})(?:\s*[:\-–—]\s*|\s+|$)(.*)$" % MAX_NUMBER_DIGITS, re.DOTALL)
+SUGGESTION_DECISION = re.compile(
+    r"^(approve|deny)\s+(S\d{1,2})\s+(?:on|for|in)\s+#?(\d{1,%d})\s*(?:[:\-–—]\s*(.*))?$" % MAX_NUMBER_DIGITS,
+    re.IGNORECASE | re.DOTALL)
 
 
 def parse(content):
@@ -101,6 +107,18 @@ def parse(content):
     for kind, pattern in CONTROL_WORDS:
         if pattern.match(text):
             return Command(kind, None, "")
+    decision = SUGGESTION_DECISION.match(text)
+    if decision:
+        verb, sid = decision.group(1).lower(), decision.group(2).upper()
+        reason = (decision.group(4) or "").strip()
+        number = int(decision.group(3))
+        if verb == "approve":
+            if reason:
+                return Command("unclear", None, USAGE["suggestion"])
+            return Command("suggestion_approve", number, sid)
+        if not reason:
+            return Command("unclear", None, USAGE["suggestion"])
+        return Command("suggestion_deny", number, "{}: {}".format(sid, reason))
     for kind, pattern in VERBS:
         match = pattern.match(text)
         if not match:
@@ -261,6 +279,8 @@ def apply(command, found, problems, shared, owner, now):
     number = command.number
     if command.kind == "start":
         return apply_start(command, found, problems, shared, owner)
+    if command.kind in ("suggestion_approve", "suggestion_deny"):
+        return apply_suggestion(command, found, owner)
     usable = [(client, item) for client, item, user_id in found
               if item.is_goat_item and item.is_owned_by(user_id)]
     if not usable:
@@ -283,6 +303,55 @@ def apply(command, found, problems, shared, owner, now):
     if command.kind == "answer" and fb.same_label(status, fb.ANSWER_QUESTION):
         return do_note_and_ready(client, item, command, shared, owner)
     return Outcome(refuse(item, command, status) + " Nothing changed.", False)
+
+
+def apply_suggestion(command, found, owner):
+    """Approves or denies a review suggestion. Approved: a new backlog issue (stage:discovery, nobody assigned, so no
+    agent picks it up). Denied: nothing new. Either way the decision is a comment on the issue and on the PR. No label
+    changes and no claim, so a suggestion never touches the review or the factory flow."""
+    number = command.number
+    sid, _, reason = command.text.partition(":")
+    sid, reason = sid.strip(), reason.strip()
+    issues = [(client, item) for client, item, _ in found if item.is_goat_item]
+    if not issues:
+        return Outcome("I can't find a G.O.A.T. issue #{} to decide {} on. Nothing changed.".format(number, sid), False)
+    if len(issues) > 1:
+        return Outcome("Issue #{} exists in more than one project, and I can't tell which you mean yet. "
+                       "Nothing changed.".format(number), False)
+    client, item = issues[0]
+    try:
+        comments = client.comments(item.id)
+    except GitHubError as error:
+        return Outcome("I could not read #{} just now ({}). Nothing changed.".format(number, error), False)
+    pr = suggestions.pr_of(comments)
+    suggestion = suggestions.find(comments, sid)
+    if pr is None or suggestion is None:
+        return Outcome("#{} has no review suggestion {}. Nothing changed.".format(number, sid), False)
+    if suggestions.decided(comments, sid):
+        return Outcome("{} on #{} is already decided. Nothing changed.".format(sid, number), False)
+    who = owner_label(owner)
+    if command.kind == "suggestion_approve":
+        try:
+            new = client.create_issue(
+                "Suggestion from #{} ({}): {}".format(number, sid, suggestion.title),
+                "{}\n\nFrom the review of #{} (PR #{}): {} is a suggestion, not a must fix.\n<{}>".format(
+                    suggestion.body, number, pr, sid, item.url),
+                [fb.stage_label(fb.DISCOVERY)])
+        except GitHubError as error:
+            return Outcome("I could not create the backlog issue ({}). Nothing changed.".format(error), False)
+        decision = suggestions.decision_comment(sid, "approved in Discord by {}. It is now backlog issue #{}.".format(
+            who, new))
+        done = "Approved {} on {}, and made it backlog issue #{}.".format(sid, link(item), new)
+    else:
+        decision = suggestions.decision_comment(sid, "denied in Discord by {}. Reason: {}".format(who, reason or "none"))
+        done = "Denied {} on {}.".format(sid, link(item))
+    try:
+        client.create_comment(item.id, decision)
+        client.create_comment(pr, decision)
+    except GitHubError as error:
+        return Outcome("{} But I could not leave the note on GitHub ({}). Check #{} and PR #{}.".format(
+            done, error, number, pr), False)
+    return Outcome(done, False)
 
 
 def status_text(items):
