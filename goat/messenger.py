@@ -15,8 +15,10 @@ from goat import team
 from goat.discord import DiscordError, clean, MAX_DESCRIPTION, MAX_TITLE
 from goat.views import waiting_hint
 
-WAITING = (fb.TIER_REVIEW, fb.PLAN_REVIEW, fb.MERGE_REVIEW, fb.ANSWER_QUESTION, fb.CHAT_WITH_AGENT)
-SPEAKER = {fb.TIER_REVIEW: "intake", fb.PLAN_REVIEW: "plan", fb.MERGE_REVIEW: "review"}
+WAITING = (fb.TIER_REVIEW, fb.PLAN_REVIEW, fb.SUGGESTION_REVIEW, fb.MERGE_REVIEW, fb.ANSWER_QUESTION, fb.CHAT_WITH_AGENT)
+# Announced by goat/suggestions.py instead (it lists each suggestion), so tell_waiting skips it.
+ANNOUNCED_ELSEWHERE = (fb.SUGGESTION_REVIEW,)
+SPEAKER = {fb.TIER_REVIEW: "intake", fb.PLAN_REVIEW: "plan", fb.SUGGESTION_REVIEW: "review", fb.MERGE_REVIEW: "review"}
 OPENERS = {
     fb.TIER_REVIEW: "I sized this one up and need your call on the size.",
     fb.PLAN_REVIEW: "The plan is ready for you.",
@@ -82,7 +84,8 @@ def tell_waiting(webhook, candidates, user_id, state, fetch_summary, shared, own
     waiting_now = set()
     sent = 0
     for repo_path, item in candidates:
-        if not item.is_owned_by(user_id) or item.goat_status not in WAITING or item.claim_is_live(now):
+        if (not item.is_owned_by(user_id) or item.goat_status not in WAITING or item.goat_status in ANNOUNCED_ELSEWHERE
+                or item.claim_is_live(now)):
             continue
         key = "{}#{}".format(item.board_id, item.id)
         value = "{}:{}".format(item.status, item.goat_status)

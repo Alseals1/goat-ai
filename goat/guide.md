@@ -38,7 +38,7 @@ Refer to an issue by number: `14`, `#14`, or its link.
 
 After review a person merges the PR, the coordinator moves the issue to `stage:staging`, and a person closes the issue once it is finished.
 
-**Autopilot.** In a repo that runs on autopilot (`GOAT_AUTOPILOT=1` in your environment), the coordinator does those steps itself: it approves `tier-review`, approves `plan-review` once the "Depends on" issues are closed, merges at `merge-review` once the checks are green, runs the QA agent on the merged branch, closes the issue, and starts the project manager agent to pick the next work. Questions, chats and stalls still go to a person. Agents still never merge or change a gate label. See section 17 of the protocol.
+**Autopilot.** In a repo that runs on autopilot (`GOAT_AUTOPILOT=1` in your environment), the coordinator does those steps itself: it approves `tier-review`, approves `plan-review` once the "Depends on" issues are closed, merges at `merge-review` once the checks are green, runs the QA agent on the merged branch, closes the issue, and starts the project manager agent to pick the next work. Questions, chats, stalls and review suggestions still go to a person. Agents still never merge or change a gate label. See section 17 of the protocol.
 
 ## Statuses
 
@@ -50,6 +50,7 @@ After review a person merges the PR, the coordinator moves the issue to `stage:s
 | chat | An agent wants a live conversation | A person |
 | tier-review | Intake proposed a size and waits for confirmation | A person |
 | plan-review | The plan is written and waits for approval | A person |
+| suggestion-review | Review found no `must fix` but has suggestions; the owner approves or denies each one | A person (approved ones go back to Implement; if all are denied, it moves to merge-review) |
 | merge-review | The PR is reviewed and waits for a person to merge it | A person |
 | approved | A person passed the gate, so the next stage can start | An agent (next stage) |
 | stalled | Agents ran twice on it and changed nothing, so the coordinator stopped and told the owner | A person (read the log, then set `goat:ready`) |
@@ -94,7 +95,7 @@ Every command has `--help` with an example.
 | `post <item> --kind <kind> --file -` | Posts Markdown as a comment |
 | `doc <item> --title <title> --file -` | Adds a section to the issue's Doc |
 | `summary <item> --file -` | Saves the short summary |
-| `release <item> --stage <stage> --goat-status <status> --file -` | Posts the handoff and gives the issue up. Review adds `--risk low\|medium\|high`, which it must give when it releases to `merge-review` |
+| `release <item> --stage <stage> --goat-status <status> --file -` | Posts the handoff and gives the issue up. Review adds `--risk low\|medium\|high`, which it must give when it releases to `suggestion-review` or `merge-review` |
 
 Only the goat-intake, goat-plan, goat-implement and goat-review skills run these, following `skills/goat-board/protocol.md`. Any other agent must not.
 
@@ -141,10 +142,11 @@ Agents never approve a gate, answer a question or merge a PR. When one of those 
 
 - **Approve a gate:** swap `goat:tier-review` or `goat:plan-review` for `goat:approved`.
 - **Answer a question or ask for changes:** comment on the issue, then swap the label for `goat:ready`.
+- **Review suggestions:** approve or deny each one. On GitHub: comment which to apply, then set `stage:implement` and `goat:ready`; or set `goat:merge-review` to skip them all.
 - **Merge:** merge the PR on GitHub. The coordinator then moves the issue to `stage:staging`. To send the work back instead, comment and set `stage:implement` and `goat:ready`.
 - **Finish:** close the issue, which starts the retro and the cleanup.
 
-The owner can also type `start 9`, `approve 9`, `send back 9: <note>` or `answer 9: <answer>` in a private Discord channel, and `pause`, `stop` or `resume` to pause the coordinator. The coordinator, not an agent, reads it and makes the same label change as the owner, with the owner's own login (never a merge). An agent never reads Discord, never changes a gate label, and treats a comment that starts "Sent from Discord" like any comment a person wrote.
+The owner can also type `start 9`, `approve 9`, `send back 9: <note>` or `answer 9: <answer>` in a private Discord channel, `approve 9 F3 F5` or `deny 9 F4` (also in the research channel) to decide review suggestions, and `pause`, `stop` or `resume` to pause the coordinator. The coordinator, not an agent, reads it and makes the same label change as the owner, with the owner's own login (never a merge). An agent never reads Discord, never changes a gate label, and treats a comment that starts "Sent from Discord" like any comment a person wrote.
 
 ## Next
 

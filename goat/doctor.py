@@ -16,7 +16,7 @@ from goat import board as fb
 # goat:working with a claim that ended this long ago means nothing took the issue over.
 STALE_CLAIM = timedelta(hours=1)
 # Each gate is set at one stage. Approving it starts the next stage's agent (board.NEXT_STAGE).
-GATE_STAGE = {fb.TIER_REVIEW: "intake", fb.PLAN_REVIEW: "plan", fb.MERGE_REVIEW: "review"}
+GATE_STAGE = {fb.TIER_REVIEW: "intake", fb.PLAN_REVIEW: "plan", fb.SUGGESTION_REVIEW: "review", fb.MERGE_REVIEW: "review"}
 
 
 @dataclass(frozen=True)

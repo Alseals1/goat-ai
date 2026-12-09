@@ -28,7 +28,9 @@ Do protocol sections 1, 3 and 4, with the role `review`. Then run `goat.py show`
 
 ### 2. Count the rounds
 
-Count the comments headed "Review agent · handoff". If this review would be round three, do not send the issue back. Ask a `question` instead (protocol section 7) that says in a few lines what keeps going wrong.
+Count the earlier review rounds whose verdict was "Changes needed" (the headline of each "Review notes" Doc section). If sending this one back would make a third such round, do not send the issue back. Ask a `question` instead (protocol section 7) that says in a few lines what keeps going wrong. Rounds that ended at suggestion review do not count: the owner sent those back, not you.
+
+Also read the owner's suggestion decisions: comments that start with `<!-- goat:suggestion-decision`, and any "Change request: apply the approved review suggestions" comment. An approved suggestion is now a `must fix` with the same ID: check it like any open finding. A denied suggestion is closed for good: never raise it again, under any ID.
 
 ### 3. Read the change and run the tests
 
@@ -102,7 +104,7 @@ IDs run F1, F2, F3 and so on across the whole item, not per round and not per PR
 
 ### 7. Write the notes
 
-Use [the notes template](notes-template.md). Only `must fix` findings block the PR.
+Use [the notes template](notes-template.md). Only `must fix` findings send the PR back to Implement. Suggestions go to the owner, who approves or denies each one (step 9), so write each so it stands alone: the file and line, the scenario, and what to do. Raise a suggestion only when it is worth the owner's attention.
 
 ### 8. Post on each PR
 
@@ -124,8 +126,9 @@ Then pick the `release <issue number>` flags by verdict (the handoff goes in thr
 | Verdict | Release |
 | --- | --- |
 | Changes needed | `--stage implement --goat-status ready --risk <level>`. The run record outcome is `sent-back`. |
-| Ready | Run `gh pr ready <number>` for every PR (this takes it out of draft). Then release with `--stage review --goat-status merge-review --risk <level>`. In autopilot this is the go-ahead to merge: never choose it with a `must fix` open or a check failing because of this change. A pending check is fine: the coordinator waits for it. |
+| Suggestions for the owner (no `must fix` open, at least one suggestion the owner has not decided) | Run `gh pr ready <number>` for every PR. Then release with `--stage review --goat-status suggestion-review --risk <level>`. The coordinator posts the suggestions to the owner. Approved ones come back to Implement; if all are denied, the issue moves to merge review with no new round. Never choose this with a `must fix` open. |
+| Ready (no `must fix`, no undecided suggestion) | Run `gh pr ready <number>` for every PR (this takes it out of draft). Then release with `--stage review --goat-status merge-review --risk <level>`. In autopilot this is the go-ahead to merge: never choose it with a `must fix` open or a check failing because of this change. A pending check is fine: the coordinator waits for it. |
 
 ### 10. Tell the developer
 
-State the verdict and the merge risk, and what comes next: `/goat-implement <issue number>` for fixes, or merge review on GitHub (in autopilot: the coordinator merges once the checks are green, then QA runs). Once the PR is merged, the coordinator moves the issue to `stage:staging`, and a person closes the issue when the work is done.
+State the verdict and the merge risk, and what comes next: `/goat-implement <issue number>` for fixes, the owner's decision on the suggestions, or merge review on GitHub (in autopilot: the coordinator merges once the checks are green, then QA runs). Once the PR is merged, the coordinator moves the issue to `stage:staging`, and a person closes the issue when the work is done.

@@ -52,7 +52,7 @@ import time
 from datetime import datetime, timezone
 
 from goat import discord as discord_client
-from goat import autopilot, health, inbox, messenger, pause, team, worktrees
+from goat import autopilot, health, inbox, messenger, pause, suggestions, team, worktrees
 from goat.board import DONE, DONE_STATUS, STAGES, STALLED, GoatItem, label_changes, same_label
 from goat.board import MERGE_REVIEW as fb_MERGE_REVIEW, PLAN_REVIEW as fb_PLAN_REVIEW, STAGING as fb_STAGING, \
     TIER_REVIEW as fb_TIER_REVIEW
@@ -373,6 +373,19 @@ def discord_webhook(config):
         return None
 
 
+def research_webhook(config):
+    """The research channel's webhook (DISCORD_WEBHOOK_RESEARCH), or None when it is not set up or Discord is off.
+
+    Review suggestions are posted there, because the owner answers them there."""
+    if config.get("coordinator", {}).get("discord", True) is False:
+        return None
+    try:
+        return discord_client.from_settings(discord_client.settings(), discord_client.RESEARCH_WEBHOOK_KEY)
+    except discord_client.DiscordError as error:
+        log("Discord: {}".format(error))
+        return None
+
+
 def say(webhook, message, what):
     """Sends (username, content, embed) to Discord. A failure is logged and never stops the coordinator."""
     if webhook is None:
@@ -399,6 +412,16 @@ def tell_discord(webhook, config, state, candidates, user_id, boards, now, dry_r
     owner_name = team.owner(config)["name"]
     messenger.tell_waiting(webhook, autopilot_quiet(config, candidates), user_id, state, fetch_summary, shared, owner_name,
                            now, dry_run, log)
+
+    def fetch_item(repo_path, item):
+        try:
+            return GoatItem.from_github(clients[repo_path].get_item(item.id))
+        except (GitHubError, KeyError):
+            return None
+
+    # Suggestions go to the research channel, where the owner answers them; without one, to the dispatch channel.
+    suggestions.tell_suggestions(research_webhook(config) or webhook, candidates, user_id, state, fetch_item, shared,
+                                 owner_name, now, dry_run, log)
     if activity_on(config):
         messenger.tell_stage_moves(webhook, candidates, user_id, state, shared, owner_name, now, dry_run, log)
 
@@ -478,6 +501,17 @@ def approvals_channel(bot, values):
     return None
 
 
+def research_channel(bot, values):
+    """The id of the research channel: DISCORD_CHANNEL_RESEARCH, else the server's channel named "research"."""
+    explicit = values.get(discord_client.RESEARCH_CHANNEL_KEY, "").strip()
+    if explicit:
+        return explicit
+    for channel in bot.channels(values.get(discord_client.GUILD_KEY, "").strip()):
+        if (channel.get("name") or "").lower() == discord_client.RESEARCH_CHANNEL_NAME:
+            return str(channel["id"])
+    return None
+
+
 def build_inbox(config):
     """The Inbox that reads the owner's commands from Discord, or None when that is off or not set up.
 
@@ -518,9 +552,33 @@ def build_inbox(config):
     def control(kind, state):
         return inbox.Outcome(*pause_reply(kind, state, "Discord"))
 
-    return inbox.Inbox(bot, owner_id, resolve, lambda number: locate_item(config, number),
-                       lambda: waiting_items(config), reply, save_state, shared, owner, log,
-                       control=control, pause_line=lambda: pause.status_line(paused()))
+    approvals = inbox.Inbox(bot, owner_id, resolve, lambda number: locate_item(config, number),
+                            lambda: waiting_items(config), reply, save_state, shared, owner, log,
+                            control=control, pause_line=lambda: pause.status_line(paused()))
+
+    # The research channel: suggestion decisions only (quiet), with a cursor of its own. It needs the bot to be allowed
+    # to read that channel; when it is not, decisions still work in the approvals channel.
+    research = {"id": None}
+    research_hook = research_webhook(config)
+
+    def research_reply(text, message_id):
+        try:
+            bot.send(research["id"], text, reply_to=message_id)
+        except discord_client.DiscordError as error:
+            log("Discord inbox: the bot could not reply in the research channel ({}).".format(error))
+            say(research_hook or webhook, (team.dispatcher_signature(shared), text, None), "a research reply")
+
+    def research_resolve():
+        research["id"] = research_channel(bot, values)
+        return research["id"]
+
+    research_inbox = inbox.Inbox(bot, owner_id, research_resolve, lambda number: locate_item(config, number),
+                                 lambda: waiting_items(config), research_reply, save_state, shared, owner, log,
+                                 state_key="inboxResearch", quiet=True,
+                                 missing_text="no #research channel found, so suggestion decisions work in #approvals "
+                                              "only. Set {} or name a channel research.".format(
+                                     discord_client.RESEARCH_CHANNEL_KEY))
+    return inbox.Inboxes([approvals, research_inbox])
 
 
 def advance_merged_boards(boards, user_id, dry_run, webhook=None, owner_name="", config=None, state=None):
@@ -1312,7 +1370,7 @@ def command_run(args):
         current_inbox = build_inbox(config)
         if current_inbox is not None:
             log("Discord inbox: listening for your commands (start, approve, send back, answer, status, pause, stop, "
-                "resume).")
+                "resume), and for suggestion decisions (approve 9 F3, deny 9 F4) in #approvals and #research.")
         current_beat = health.Beat(os.getpid(), interval, path=health.HEARTBEAT_FILE)
         # A stop signal ends the run like Ctrl-C, so the heartbeat says "stopped on purpose".
         previous_handler = signal.signal(signal.SIGTERM, raise_keyboard_interrupt)

@@ -171,6 +171,7 @@ A gate is where a person must look before work goes on. When your stage ends at 
 | --- | --- | --- |
 | Size confirmation | `tier-review` | `goat:tier-review` |
 | Plan approval | `plan-review` | `goat:plan-review` |
+| Review suggestions (Review only) | `suggestion-review` | `goat:suggestion-review` |
 | Merge | `merge-review` | `goat:merge-review` |
 
 What a person can do, and what happens next:
@@ -178,6 +179,7 @@ What a person can do, and what happens next:
 - **Approve** by swapping the gate label for `goat:approved`. The next stage's agent claims the issue and the stage label moves forward.
 - **Ask for changes** by commenting what to change and swapping the gate label for `goat:ready`. The issue returns to your stage: read the request in `goat.py show` and do what it says.
 - **At the merge gate**, changes are Implement's job, so the person also swaps `stage:review` for `stage:implement`.
+- **At suggestion review** the owner approves or denies each suggestion by ID (usually from Discord). Each answer is a comment that starts with `<!-- goat:suggestion-decision`. When all are answered, approved ones come back to Implement as a "Change request" comment with `stage:implement` and `goat:ready`; if none were approved, the issue moves to `goat:merge-review` with no agent run.
 - **Merge.** After a person merges the PR, the coordinator moves the issue to `stage:staging`. The person closes the issue when it is finished.
 
 ## 10. Models and subagents
@@ -334,7 +336,8 @@ A repo can run on autopilot (the `autopilot` section of the developer's `~/.goat
 
 What this means for each agent:
 
-- **No person reads a gate before work goes on.** Write every spec, plan and review as if it will be built and merged without anyone looking. A question (section 7) still stops the issue and still goes to a person: use it for anything a person must decide, such as a licence, money, an account, a product rule or a design call the project's docs leave open.
+- **Review suggestions still stop for the owner.** The coordinator never decides them. A Review round with no `must fix` but undecided suggestions releases to `suggestion-review`, not `merge-review`.
+- **No person reads a gate before work goes on.** Write every spec, plan and review as if it will be built and merged without anyone looking. A question (section 7) and review suggestions still stop the issue and still go to a person: use it for anything a person must decide, such as a licence, money, an account, a product rule or a design call the project's docs leave open.
 - **Review is the last check before the merge.** Never release to `merge-review` with a `must fix` open, or with a check failing because of this change.
 - **Agents still never merge, approve or change a gate label**, and section 11 applies in full. `goat.py pick` is for the PM only, and it writes nothing to GitHub.
 
