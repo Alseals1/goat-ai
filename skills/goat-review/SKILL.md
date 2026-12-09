@@ -110,6 +110,15 @@ Save each PR's notes to a file and run `gh pr review <number> --comment --body-f
 
 Never pass `--approve` or `--request-changes`. Never leave inline line comments. Never merge.
 
+### 8b. Suggestions (not must-fix)
+
+Some things are worth saying but do not block the PR: a clearer name, a smaller helper, a missing edge-case test that is not a real bug. These are suggestions, not findings. They get no F-ID, they never go under `must fix`, and they never change the verdict, the merge risk or the label. The Implement agent does not see them.
+
+- At most 5. Each needs a file and line, and one or two sentences on what to change and why. Same standard as a finding: no vague "consider" without a reason.
+- Write them as Markdown: a heading `### S1: short title`, then the body. Then run `goat.py suggestions --issue <issue number> --pr <pr number> --file -`. It checks the shape, posts them on the issue and the PR, and sends one line to the dispatch Discord channel. The owner decides there with `approve S1 on <issue>` or `deny S1 on <issue>: reason`.
+- If there is nothing worth suggesting, skip this step. Do not post an empty list.
+- Do not put suggestions into the notes, the summary or the handoff.
+
 ### 9. Release (protocol section 8)
 
 Put these in place, in this order:
