@@ -268,6 +268,38 @@ class ReleaseTests(ActionTestCase):
         self.assertEqual(run["outcome"], "sent-back")
         self.assertEqual(self.load(client).stage, "implement")
 
+    def test_review_sets_the_risk_label_at_merge_review(self):
+        client, goat = self.claimed(stage="review", labels=["risk:high"])
+        goat.release("5", "review", "merge-review", "ready", risk="low")
+        item = self.load(client)
+        self.assertEqual((item.goat_status, item.risk), ("merge-review", "low"))
+        self.assertEqual(sorted(l for l in item.labels if l.startswith("risk:")), ["risk:low"])
+
+    def test_review_may_score_risk_when_it_sends_back(self):
+        client, goat = self.claimed(stage="review")
+        goat.release("5", "implement", "ready", "needs work", risk="medium")
+        self.assertEqual(self.load(client).risk, "medium")
+
+    def test_review_cannot_reach_merge_review_without_a_risk(self):
+        client, goat = self.claimed(stage="review")
+        with self.assertRaises(GoatError) as caught:
+            goat.release("5", "review", "merge-review", "ready")
+        self.assertIn("--risk", str(caught.exception))
+        self.assertEqual(client.writes, [])
+        self.assertEqual(self.load(client).claim_role, "review")
+
+    def test_only_review_sets_risk(self):
+        client, goat = self.claimed(stage="implement")
+        with self.assertRaises(GoatError):
+            goat.release("5", "review", "ready", "h", risk="low")
+        self.assertEqual(client.writes, [])
+
+    def test_unknown_risk_level_is_refused_before_any_read(self):
+        client, goat = self.claimed(stage="review")
+        with self.assertRaises(GoatError):
+            goat.release("5", "review", "merge-review", "h", risk="none")
+        self.assertEqual(client.writes, [])
+
     def test_question_and_chat_outcomes(self):
         client, goat = self.claimed()
         self.assertEqual(goat.release("5", "plan", "answer-question", "q")["outcome"], "question")

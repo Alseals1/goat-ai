@@ -169,6 +169,22 @@ class EndToEndTests(CliTestCase):
         self.assertIn("# Spec", out)
         self.assertIn("Reading code", out)
 
+    def test_review_scores_merge_risk_and_show_prints_it(self):
+        client = FakeClient(raw_item("5", stage="review", goat_status="ready", size="M"))
+        session = ["--session", "r1"]
+        self.assertEqual(self.run_cli(["claim", "5", "--role", "review", *session], client)[0], 0)
+        release = ["release", "5", "--stage", "review", "--goat-status", "merge-review", "--file", "-", *session]
+        code, _, err = self.run_cli(release, client, stdin="**State:** reviewed")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--risk", err)
+        code, out, _ = self.run_cli(release + ["--risk", "medium"], client, stdin="**State:** reviewed")
+        self.assertEqual(code, 0, out)
+        self.assertIn("risk:medium", client.labels_of(5))
+        code, out, _ = self.run_cli(["show", "5"], client)
+        self.assertIn("- Merge risk: medium", out)
+        code, out, _ = self.run_cli(["show", "5", "--json"], client)
+        self.assertEqual(json.loads(out)["item"]["risk"], "medium")
+
     def test_add_prints_the_new_issue(self):
         client = FakeClient()
         code, out, _ = self.run_cli(["add", "New thing", "--file", "-", "--priority", "next"], client, stdin="Details")

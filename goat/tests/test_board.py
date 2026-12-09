@@ -22,6 +22,10 @@ class FromGitHubTests(unittest.TestCase):
         self.assertEqual((item.owner_ids, item.milestone), (["me", "you"], "v0.1"))
         self.assertEqual(item.board_id, "me/app")
 
+    def test_reads_the_risk_label(self):
+        self.assertEqual(item_from(labels=["risk:medium"]).risk, "medium")
+        self.assertEqual(item_from().risk, "")
+
     def test_closed_issue_has_status_done_and_no_agent_stage(self):
         item = item_from(stage="review", goat_status="", state="closed")
         self.assertEqual((item.status, item.stage), ("done", None))
@@ -129,6 +133,17 @@ class LabelChangeTests(unittest.TestCase):
         self.assertEqual(add, ["stage:staging"])
         self.assertEqual(sorted(remove), ["goat:merge-review", "stage:review"])
 
+    def test_risk_keeps_one_value_and_leaves_other_groups(self):
+        item = item_from(stage="review", goat_status="working", size="M", labels=["risk:high"])
+        add, remove = fb.label_changes(item, goat_status="merge-review", risk="low")
+        self.assertEqual(sorted(add), ["goat:merge-review", "risk:low"])
+        self.assertEqual(sorted(remove), ["goat:working", "risk:high"])
+
+    def test_no_risk_argument_leaves_the_risk_label(self):
+        item = item_from(stage="review", goat_status="working", labels=["risk:medium"])
+        add, remove = fb.label_changes(item, goat_status="ready", stage="implement")
+        self.assertNotIn("risk:medium", remove)
+
     def test_removes_stray_duplicates_in_a_group(self):
         item = item_from(stage="plan", goat_status="ready", labels=["goat:working"])
         add, remove = fb.label_changes(item, goat_status="approved")
@@ -186,6 +201,8 @@ class LabelCatalogTests(unittest.TestCase):
             self.assertIn("size:" + size, names)
         for priority in fb.PRIORITY_ORDER:
             self.assertIn("prio:" + priority, names)
+        for risk in fb.RISK_LEVELS:
+            self.assertIn("risk:" + risk, names)
 
 
 if __name__ == "__main__":

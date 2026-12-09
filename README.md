@@ -209,6 +209,7 @@ It only works while the coordinator is running, and it checks the channel every 
 | `goat:ready`, `goat:working`, `goat:approved`, `goat:answer-question`, `goat:chat`, `goat:tier-review`, `goat:plan-review`, `goat:merge-review`, `goat:stalled`, `goat:done` | What G.O.A.T. is doing or waiting for |
 | `size:S`, `size:M`, `size:L`, `size:XL` | The size: sets the gates and the model |
 | `prio:blocker`, `first`, `next`, `later`, `last`, `best-effort` | Priority, in this order |
+| `risk:low`, `risk:medium`, `risk:high` | The merge risk the Review agent scored for the PR. It only informs: nothing acts on it yet |
 
 An issue keeps one label of each kind. G.O.A.T. keeps the claim, the PR link and a short summary in one comment that starts with a hidden `goat:state` marker: do not edit or delete it. The long stage outputs (intake summary, spec and plan, review notes) are "Doc" comments.
 

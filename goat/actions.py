@@ -189,9 +189,9 @@ class Goat:
 
     # ---------- Writes ----------
 
-    def write_labels(self, item, goat_status=None, stage=None, size=None, clear_goat_status=False):
+    def write_labels(self, item, goat_status=None, stage=None, size=None, clear_goat_status=False, risk=None):
         add, remove = fb.label_changes(item, goat_status=goat_status, stage=stage, size=size,
-                                       clear_goat_status=clear_goat_status)
+                                       clear_goat_status=clear_goat_status, risk=risk)
         self.client.set_labels(item.id, add=add, remove=remove)
 
     def write_state(self, item, **changes):
@@ -318,8 +318,12 @@ class Goat:
 
     # ---------- Release ----------
 
-    def release(self, item_ref, stage, goat_status, handoff, summary=None, size=None, pr_url=None, usage=None):
-        """Posts the handoff, sets the new stage, goat status and size, then clears the claim.
+    def release(self, item_ref, stage, goat_status, handoff, summary=None, size=None, pr_url=None, usage=None,
+                risk=None):
+        """Posts the handoff, sets the new stage, goat status, size and merge risk, then clears the claim.
+
+        Only the Review agent scores merge risk, and it must when it hands a PR to merge review: an unscored PR would
+        reach the merge with no risk shown.
 
         If the second write fails, the claim stays and the handoff is already posted: run release again.
         """
@@ -331,15 +335,22 @@ class Goat:
             check_summary(summary)
         if size is not None and size not in fb.SIZES:
             raise GoatError("Size must be one of: {}.".format(", ".join(fb.SIZES)))
+        if risk is not None and risk not in fb.RISK_LEVELS:
+            raise GoatError("Risk must be one of: {}.".format(", ".join(fb.RISK_LEVELS)))
 
         item, _ = self.load(item_ref)
         self.require_own_claim(item, resuming=(stage, goat_status))
+        if risk is not None and item.claim_role != "review":
+            raise GoatError("Only the Review agent sets --risk.")
+        if risk is None and item.claim_role == "review" and fb.same_label(goat_status, fb.MERGE_REVIEW):
+            raise GoatError("Review must score the merge risk before merge review: add --risk low|medium|high "
+                            "(a measure you cannot judge counts as high).")
         resuming = not fb.same_label(item.goat_status, fb.WORKING)
         role = item.claim_role
         if not resuming:
             text = post_header(role, "handoff", self.version, self.shared) + "\n\n" + handoff.rstrip() + mention_text(item, goat_status)
             self.client.create_comment(item.id, text)
-            self.write_labels(item, goat_status=goat_status, stage=stage, size=size)
+            self.write_labels(item, goat_status=goat_status, stage=stage, size=size, risk=risk)
         changes = {"claim": "", "claimExpires": ""}
         if summary is not None:
             changes["summary"] = summary
