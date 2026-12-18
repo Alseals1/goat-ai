@@ -46,14 +46,15 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 from datetime import datetime, timezone
 
 from goat import discord as discord_client
-from goat import autopilot, health, inbox, messenger, pause, team, worktrees
-from goat.board import DONE, DONE_STATUS, STAGES, STALLED, GoatItem, label_changes, same_label
+from goat import autopilot, events, health, inbox, messenger, pause, providers, review_result, team, worktrees
+from goat.board import ANSWER_QUESTION, DONE, DONE_STATUS, READY, STAGES, STALLED, GoatItem, label_changes, same_label
 from goat.board import MERGE_REVIEW as fb_MERGE_REVIEW, PLAN_REVIEW as fb_PLAN_REVIEW, STAGING as fb_STAGING, \
     TIER_REVIEW as fb_TIER_REVIEW
 from goat.choose import (DEFAULT_RETRO_CAP, RETRO_ROLE, SLOTS_FULL as SLOTS_FULL_TEXT, STAGE_PRIORITY, choose_launches,
@@ -142,6 +143,11 @@ def fill_coordinator_defaults(config):
     coordinator.setdefault("autoAdvanceMerged", DEFAULT_AUTO_ADVANCE_MERGED)
     coordinator.setdefault("notifications", DEFAULT_NOTIFICATIONS)
     check_role_caps(coordinator["maxAgentsByRole"])
+    # The review provider (goat/providers.py): Claude unless the config names another. An unknown name stops here.
+    try:
+        providers.review_provider(config)
+    except providers.ProviderError as error:
+        sys.exit("{}: {}".format(CONFIG_FILE, error))
     try:
         config["autopilot"] = autopilot.settings(config)
     except autopilot.SettingsError as error:
@@ -183,11 +189,30 @@ def limits_text(coordinator_config):
     return text
 
 
+def migrate_codex_reviews(state):
+    """F20: the Codex cache is keyed by repository and issue ("owner/name#12"). Entries saved before that are keyed by
+    issue number alone and cannot say which repo they belong to, so they are discarded. A discarded entry costs one
+    extra Codex run for that issue and never lets a review be skipped. Returns how many entries were discarded."""
+    cache = state.get("codexReviews")
+    if not isinstance(cache, dict):
+        state["codexReviews"] = {}
+        return 0
+    legacy = [key for key in cache if "#" not in str(key)]
+    for key in legacy:
+        del cache[key]
+    return len(legacy)
+
+
 def load_state():
     if not os.path.exists(STATE_FILE):
         return {"runs": [], "attempts": {}}
     with open(STATE_FILE) as f:
-        return json.load(f)
+        state = json.load(f)
+    dropped = migrate_codex_reviews(state)
+    if dropped:
+        log("Dropped {} Codex review cache entr{} saved before repositories were part of the key. Those issues are "
+            "reviewed again.".format(dropped, "y" if dropped == 1 else "ies"))
+    return state
 
 
 def save_state(state):
@@ -221,6 +246,8 @@ def prune_finished(state, announce=None):
             continue
         exit_code = children.pop(run["pid"]).returncode if run["pid"] in children else "unknown"
         log("Finished: {} {} (exit {}). Log: {}".format(run["role"], run.get("label", run["item"]), exit_code, run["log"]))
+        record_issue_event(run.get("repo"), run.get("item"), "finished", "{} agent exited with code {}.".format(
+            run["role"], exit_code), role=run["role"], duration_seconds=run_seconds(run, datetime.now(timezone.utc)))
         finished.append(run)
         if announce is not None:
             announce(run, exit_code)
@@ -684,6 +711,430 @@ def start_agent(launch, worktree):
     }
 
 
+def hold_review_launches(launches, config):
+    """Drops the review launches while review.provider is codex: the Codex review runs in codex_reviews, not as an
+    agent, and Claude must never stand in for a required Codex review. Returns the launches that remain."""
+    if providers.review_provider(config) != "codex":
+        return launches
+    kept = []
+    for launch in launches:
+        if launch["role"] == "review":
+            log("Not starting {}: review.provider is codex, so the Codex review runs in the coordinator.".format(
+                launch["label"]))
+        else:
+            kept.append(launch)
+    return kept
+
+
+CODEX_RETURN_LIMIT = 2
+# Codex calls per coordinator turn (F17). Each can take up to REVIEW_TIMEOUT_SECONDS.
+CODEX_REVIEWS_PER_TURN = 1
+# Most PRs of one stack the Codex review handles. One PR is reviewed per turn (one model run of up to
+# review_result.REVIEW_TIMEOUT_SECONDS), and the results are cached per head and base in the coordinator state.
+CODEX_MAX_PARTS = 8
+
+
+# ---------- Event log (T13) ----------
+
+def record_event(repo, issue, decision, reason, role=None, provider=None, duration_seconds=None, review_sha=None,
+                 at=None, path=None):
+    """Writes one decision to the local event log. The coordinator is the only writer. A failed write is logged and
+    never stops a turn: GitHub stays the record of what happened, and the log is for the terminal view."""
+    try:
+        event = events.make_event(repo=repo, issue=int(issue), at=at or now_iso(), role=role, provider=provider,
+                                  duration_seconds=duration_seconds, review_sha=review_sha, decision=decision,
+                                  reason=reason)
+        with events.EventStore(path) as store:
+            store.record(event)
+    except (ValueError, sqlite3.Error, OSError) as error:
+        log("Could not record an event for #{}: {}".format(issue, error))
+
+
+def record_issue_event(repo, issue, decision, reason, role=None, duration_seconds=None, at=None, path=None):
+    """An ordinary issue decision (a launch, a finish, a stall, a merge). Skipped when the run has no repo or issue
+    number (for example a retro or an aggregate run), so no event is half written."""
+    if not repo or not str(issue or "").isdigit():
+        return
+    record_event(repo, issue, decision, reason, role=role, duration_seconds=duration_seconds, at=at, path=path)
+
+
+RUN_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def run_seconds(run, now):
+    """How long a run has been going at `now`, or None when its start time is unknown."""
+    try:
+        started = datetime.strptime(run.get("startedAt") or "", RUN_TIME_FORMAT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return max(0.0, (now - started).total_seconds())
+
+
+def record_review_decision(item, expected, judgement, seconds, path=None):
+    """One Codex review decision (pass, return or hold) for one PR, with the time the model run took."""
+    record_event(item.board_id, item.id, "pr-" + judgement.action, judgement.reason, role="review", provider="codex",
+                 duration_seconds=seconds, review_sha=expected.head_sha, path=path)
+
+
+# ---------- Re-review requests (T15) ----------
+
+REVIEW_REQUEST_DIR = "review-requests"
+REVIEW_REQUEST_LIMIT = 50
+REVIEW_REQUEST_SCHEMA = 1
+
+
+class ReviewRequestError(Exception):
+    """A re-review request that was refused. The text is for the person who asked."""
+
+
+def review_request_dir():
+    return os.path.join(STATE_DIR, REVIEW_REQUEST_DIR)
+
+
+def read_review_request(path):
+    """The request in one file, or None when the file is not a valid request."""
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != REVIEW_REQUEST_SCHEMA:
+        return None
+    issue, repo, stamp = doc.get("issue"), doc.get("repo"), doc.get("requestedAt")
+    if isinstance(issue, bool) or not isinstance(issue, int) or issue <= 0:
+        return None
+    if not isinstance(repo, str) or not repo or not isinstance(stamp, str):
+        return None
+    return {"issue": issue, "repo": repo, "requestedAt": stamp, "by": str(doc.get("by") or "")[:40]}
+
+
+def list_review_requests(directory=None):
+    """The valid requests waiting for the coordinator, oldest first. Read-only."""
+    directory = directory or review_request_dir()
+    if not os.path.isdir(directory):
+        return []
+    found = []
+    for name in sorted(os.listdir(directory)):
+        if name.startswith("review-") and name.endswith(".json"):
+            request = read_review_request(os.path.join(directory, name))
+            if request is not None:
+                found.append(request)
+    return sorted(found, key=lambda r: r["requestedAt"])
+
+
+def request_review(issue_id, repo, by="a terminal", now=None, directory=None):
+    """The coordinator-owned handler for a re-review. It writes one request file for the issue. The coordinator takes
+    the file on its next turn (process_review_requests), which clears the issue's cached Codex passes. The request
+    never merges anything: the Codex review and the autopilot's gates still decide. Returns the text for the person.
+    Agents may not ask for one. Exclusive create: a second request for the same issue waits as the first."""
+    if os.environ.get("GOAT_HEADLESS") == "1":
+        raise ReviewRequestError("Agents may not ask for a re-review. Only a person does that.")
+    try:
+        number = int(issue_id)
+    except (TypeError, ValueError):
+        raise ReviewRequestError("the issue must be a number")
+    if number <= 0 or not repo:
+        raise ReviewRequestError("the issue and its repository are required")
+    directory = directory or review_request_dir()
+    os.makedirs(directory, exist_ok=True)
+    if len(list_review_requests(directory)) >= REVIEW_REQUEST_LIMIT:
+        raise ReviewRequestError("{} re-review requests already wait. Try again after the next turn.".format(
+            REVIEW_REQUEST_LIMIT))
+    stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    doc = {"schema": REVIEW_REQUEST_SCHEMA, "issue": number, "repo": repo, "requestedAt": stamp,
+           "by": str(by)[:40]}
+    path = os.path.join(directory, "review-{}.json".format(number))
+    try:
+        with open(path, "x") as f:
+            json.dump(doc, f, indent=2)
+    except FileExistsError:
+        raise ReviewRequestError("#{} already has a re-review waiting. It runs on the next turn.".format(number))
+    return "Asked for a fresh Codex review of #{}. The coordinator takes it on its next turn.".format(number)
+
+
+def review_refusal(item, user_id):
+    """Why a re-review cannot run on this issue, or None. Only the owner's issue at the Review stage may be re-reviewed."""
+    if not item.is_owned_by(user_id):
+        return "the issue is not assigned to you."
+    if item.stage != "review":
+        return "the issue is at stage {}, not review.".format(item.stage)
+    return None
+
+
+def re_review_note(shared):
+    return ("**🤖 {}** · A re-review was requested from the terminal. The Codex review runs again on the next turn, and "
+            "the earlier passes for this issue no longer count.").format(team.dispatcher_signature(shared))
+
+
+def process_review_requests(state, user_id, clients, shared_loader=None, directory=None, path=None, now=None):
+    """Takes each waiting re-review. For each request it re-reads the issue from GitHub (the client of its repo), then:
+
+    - refuses it (the request file is removed and the refusal recorded) when the issue is not the owner's or not at the
+      Review stage, or the issue is gone;
+    - waits, keeping the file, when an agent holds the issue's claim, the repo is not in this turn's boards, or GitHub
+      cannot be read or written;
+    - otherwise clears the issue's cached Codex passes, posts a request note and sets goat:ready through label_changes
+      (so the Codex review runs on the next turn, whatever label the issue had: merge review, answer question, stalled).
+
+    It never merges and never approves a gate. Returns the log lines. A crash after the note and before the file is
+    removed repeats the note on the next turn: the note is the only visible side effect and it is harmless to repeat.
+    """
+    directory = directory or review_request_dir()
+    now = now or datetime.now(timezone.utc)
+    lines = []
+    if not os.path.isdir(directory):
+        return lines
+    for name in sorted(os.listdir(directory)):
+        if not (name.startswith("review-") and name.endswith(".json")):
+            continue
+        full = os.path.join(directory, name)
+        request = read_review_request(full)
+        if request is None:
+            os.remove(full)
+            lines.append("Dropped a re-review request that is not valid: {}".format(name))
+            continue
+        number, repo, stamp = request["issue"], request["repo"], request["requestedAt"]
+        client = clients.get(repo)
+        if client is None:
+            lines.append("Re-review of #{} in {} waits: that repo is not in this turn's boards.".format(number, repo))
+            continue
+        try:
+            item = GoatItem.from_github(client.get_item(number))
+        except ItemNotFound as error:
+            os.remove(full)
+            record_event(repo, number, "re-review-refused", "the issue was not found.", role="review",
+                         provider="codex", at=stamp, path=path)
+            lines.append("Re-review of #{} refused: {}".format(number, error))
+            continue
+        except GitHubError as error:
+            lines.append("Re-review of #{} waits: could not read the issue: {}".format(number, error))
+            continue
+        refusal = review_refusal(item, user_id)
+        if refusal is not None:
+            os.remove(full)
+            record_event(repo, number, "re-review-refused", refusal, role="review", provider="codex", at=stamp,
+                         path=path)
+            lines.append("Re-review of #{} refused: {}".format(number, refusal))
+            continue
+        if item.claim_is_live(now):
+            lines.append("Re-review of #{} waits: an agent holds its claim.".format(number))
+            continue
+        try:
+            if not same_label(item.goat_status, READY):
+                shared = shared_loader() if shared_loader else {}
+                client.create_comment(number, re_review_note(shared))
+                add, remove = label_changes(item, goat_status=READY)
+                client.set_labels(number, add=add, remove=remove)
+        except GitHubError as error:
+            lines.append("Re-review of #{} waits: GitHub write failed: {}".format(number, error))
+            continue
+        state.get("codexReviews", {}).pop(codex_key(repo, number), None)
+        record_event(repo, number, "re-review", "Asked from the terminal ({}).".format(request["by"] or "a person"),
+                     role="review", provider="codex", at=stamp, path=path)
+        os.remove(full)
+        lines.append("Re-review of #{} requested: its Codex passes are cleared and it is ready.".format(number))
+    return lines
+
+
+def codex_due(item, user_id, now):
+    """A Review-stage issue that waits for its review: goat:ready, owned by this user, and no live claim."""
+    return (item.stage == "review" and item.goat_status == READY and item.is_owned_by(user_id)
+            and not item.claim_is_live(now))
+
+
+def codex_hold(client, item, reason, shared):
+    """Holds a Codex review for a person: a note that says why and what to do (posted first), then goat:answer-question,
+    which the coordinator does not launch and the waiting list announces. Returns a log line."""
+    mention = "@{} ".format(item.owner_ids[0]) if item.owner_ids else ""
+    client.create_comment(item.id, "{}\n**🤖 {}** · {}The Codex review stopped: {}\n\nTo run it again, swap "
+                                   "`goat:answer-question` for `goat:ready`. To accept a P2 finding, comment on the PR "
+                                   "`goat-exception: <finding id> <head SHA>` from your own account, then run it "
+                                   "again.".format(review_result.HOLD_MARKER, team.dispatcher_signature(shared), mention,
+                                                   reason))
+    add, remove = label_changes(item, goat_status=ANSWER_QUESTION)
+    client.set_labels(item.id, add=add, remove=remove)
+    return "Held #{} for a person: {}".format(item.id, reason)
+
+
+def codex_pass(client, item, reviews, shared):
+    """A pass for every PR of the stack: one note with the verdict and one review record per PR (autopilot.record_text,
+    written under the owner's login, the only login the autopilot trusts), then goat:merge-review. The stage stays
+    review, as for a Review pass. Merge risk is not scored by Codex, so the label is high until someone scores it."""
+    described = "\n".join("- PR #{} at {} (base {}).".format(e.pr, e.head_sha, e.base) for e, _ in reviews)
+    records = "\n".join(autopilot.record_text(e.pr, e.head_sha, e.base) for e, _ in reviews)
+    findings = "\n\n".join(review_result.findings_text(j.findings) for _, j in reviews)
+    client.create_comment(item.id, "{}\n**🤖 {}** · Codex review passed:\n{}\n\nTests were supplied by Implement and were not "
+                                   "run by the reviewer. Merge risk is not scored by Codex and is recorded as high until it "
+                                   "is scored.\n\n{}\n\n{}".format(review_result.PASS_MARKER,
+                                                                 team.dispatcher_signature(shared), described, findings,
+                                                                 records))
+    add, remove = label_changes(item, goat_status=fb_MERGE_REVIEW, risk="high")
+    client.set_labels(item.id, add=add, remove=remove)
+    # The issue's outcome for the whole stack (F28): one "pass" per issue, with no PR SHA or duration.
+    record_issue_event(item.board_id, item.id, "pass", "Codex passed the stack: {} PR(s).".format(len(reviews)),
+                       role="review")
+    return "Codex passed #{} ({} PR(s)): merge review.".format(item.id, len(reviews))
+
+
+def codex_return(client, item, returning, shared):
+    """A return: the blocking findings of each PR that needs them, as one note, then back to Implement (stage:implement
+    and goat:ready), the same labels a Review send-back sets."""
+    described = "\n\n".join("PR #{} at {} (base {}):\n{}".format(e.pr, e.head_sha, e.base,
+                                                              review_result.findings_text(j.findings))
+                             for e, j in returning)
+    client.create_comment(item.id, "{}\n**🤖 {}** · Codex review sent the PR back to Implement:\n\n{}\n\nBack to the "
+                                   "Implement agent: fix these on the same branch, run the tests, update the Test evidence "
+                                   "section, and push. Review runs again after that.".format(
+                                       review_result.RETURN_MARKER, team.dispatcher_signature(shared), described))
+    add, remove = label_changes(item, goat_status=READY, stage="implement")
+    client.set_labels(item.id, add=add, remove=remove)
+    # The issue's outcome for the whole stack (F28): one "return" per issue, with no PR SHA or duration.
+    record_issue_event(item.board_id, item.id, "return",
+                       "Codex returned {} PR(s) of the stack.".format(len(returning)), role="review")
+    return "Codex sent #{} back to Implement: {}".format(item.id, "; ".join(
+        "PR #{}: {}".format(e.pr, j.reason) for e, j in returning))
+
+
+def codex_key(repo, item_id):
+    """The key of one issue's Codex cache. It includes the repository, so two repos' issue 5 never share a cache (F20)."""
+    return "{}#{}".format(repo, item_id)
+
+
+def codex_cache(state, repo, item_id):
+    """The Codex review results of one issue's PRs, kept in the coordinator state (so they survive a restart). Keyed by
+    repo and issue, then by PR number; each entry holds the head and base it was passed at, and an entry only counts for
+    that exact pair."""
+    return state.setdefault("codexReviews", {}).setdefault(codex_key(repo, item_id), {})
+
+
+def codex_cached(cache, read):
+    """The cached pass of this PR, or None when it is absent or was passed at another head or base."""
+    entry = cache.get(str(read["number"]))
+    if entry and entry.get("head") == read["head_sha"] and entry.get("base") == read["base"]:
+        return entry
+    return None
+
+
+def codex_moved(client, reads):
+    """The number of the first PR whose head or base changed since it was read, or None."""
+    for read in reads:
+        again = client.pr_review(read["number"])
+        if again["head_sha"] != read["head_sha"] or again["base"] != read["base"]:
+            return read["number"]
+    return None
+
+
+def codex_review_item(client, item, user_id, shared, state, budget=None):
+    """Advances the Codex review of one Review-stage issue, by ONE PR per turn, then acts on it.
+
+    A turn reviews the first PR of the stack that has no pass cached for its current head and base. A pass is cached
+    in the coordinator state, so the next turn goes on with the next PR, and a restart loses nothing. When every PR has
+    a cached pass, the pass is written (one record per PR) and the issue goes to merge review. A hold or a return sends
+    the issue to a person or to Implement at once, and clears the cache. Every write first re-reads the PRs, and a PR
+    whose head or base moved writes nothing: its result is not cached, so the next turn reviews the new head.
+    Missing evidence, a PR that is not open and a stack over CODEX_MAX_PARTS are holds. GitHubError is raised to
+    codex_reviews, which logs it and retries next turn.
+    budget, when given, is {"left": n}: each Codex call takes one from it, and an item with no budget left waits for
+    the next turn without calling Codex. Recorded passes and holds never use it.
+    """
+    item.comments = client.comments(item.id)
+    cache = codex_cache(state, item.board_id, item.id)
+    parts = autopilot.own_prs(client.pull_requests("open"), item.id)
+    if not parts:
+        state.get("codexReviews", {}).pop(codex_key(item.board_id, item.id), None)
+        return codex_hold(client, item, "this issue has no open PR on its goat/{}-* branches.".format(item.id), shared)
+    if len(parts) > CODEX_MAX_PARTS:
+        return codex_hold(client, item, "the stack has {} open PRs, and one review handles at most {}.".format(
+            len(parts), CODEX_MAX_PARTS), shared)
+    reads = []
+    for part in parts:
+        read = client.pr_review(part["number"])
+        if read["state"] != "OPEN":
+            return codex_hold(client, item, "PR #{} is not open.".format(read["number"]), shared)
+        reads.append(read)
+    for key in list(cache):
+        if key not in {str(read["number"]) for read in reads}:
+            del cache[key]
+    try:
+        supplied = review_result.parse_supplied_tests(review_result.section_text(item, review_result.TEST_SECTION))
+    except review_result.ReviewError as error:
+        return codex_hold(client, item, "the Test evidence section is malformed: {}".format(error), shared)
+    if not supplied:
+        return codex_hold(client, item, "no supplied test evidence. Implement must write a Test evidence section that "
+                                        "lists the commands it ran.", shared)
+    pending = [read for read in reads if codex_cached(cache, read) is None]
+    if pending:
+        read = pending[0]
+        expected = review_result.Expected(read["repo"], read["number"], read["head_sha"], read["base"])
+        spec = review_result.section_text(item, review_result.SPEC_SECTION)
+        prior = [c["body"] for c in item.comments if review_result.RETURN_MARKER in (c.get("body") or "")]
+        material = review_result.build_material(expected, item.body, spec, "", prior, read["diff"], supplied)
+        excepted = review_result.parse_exceptions(read.get("comments"), user_id, expected.head_sha)
+        if budget is not None:
+            if budget["left"] <= 0:
+                return "Codex review of #{} waits for the next turn: one Codex review runs per turn.".format(item.id)
+            budget["left"] -= 1
+        started = time.monotonic()
+        judgement = review_result.run_review(expected, material, supplied, excepted)
+        record_review_decision(item, expected, judgement, time.monotonic() - started)
+        moved = codex_moved(client, [read])
+        if moved is not None:
+            return "Not acting on #{}: PR #{} moved during the review. The next turn reviews the new head.".format(
+                item.id, moved)
+        if judgement.action == "hold":
+            state.get("codexReviews", {}).pop(codex_key(item.board_id, item.id), None)
+            return codex_hold(client, item, "PR #{} at {}: {}".format(expected.pr, expected.head_sha[:12],
+                                                                     judgement.reason), shared)
+        if judgement.action == "return":
+            state.get("codexReviews", {}).pop(codex_key(item.board_id, item.id), None)
+            returns = sum(review_result.RETURN_MARKER in (c.get("body") or "") for c in item.comments)
+            if returns >= CODEX_RETURN_LIMIT:
+                return codex_hold(client, item, "sent back to Implement {} times already. PR #{}: {}".format(
+                    returns, expected.pr, judgement.reason), shared)
+            return codex_return(client, item, [(expected, judgement)], shared)
+        cache[str(expected.pr)] = {"head": expected.head_sha, "base": expected.base, "reason": judgement.reason,
+                                   "findings": judgement.findings}
+        pending = [r for r in reads if codex_cached(cache, r) is None]
+        if pending:
+            return "Codex passed PR #{} at {}. {} PR(s) of #{} wait for their review, one per turn.".format(
+                expected.pr, expected.head_sha[:12], len(pending), item.id)
+    moved = codex_moved(client, reads)
+    if moved is not None:
+        return "Not acting on #{}: PR #{} moved during the review. The next turn reviews the new head.".format(
+            item.id, moved)
+    reviews = []
+    for read in reads:
+        entry = codex_cached(cache, read)
+        expected = review_result.Expected(read["repo"], read["number"], read["head_sha"], read["base"])
+        reviews.append((expected, review_result.Judgement("pass", entry["reason"], entry["findings"])))
+    state.get("codexReviews", {}).pop(codex_key(item.board_id, item.id), None)
+    return codex_pass(client, item, reviews, shared)
+
+
+def codex_reviews(config, candidates, user_id, boards, dry_run, state):
+    """Runs the Codex review for each Review-stage issue that waits for one (review.provider codex). Runs in the
+    coordinator, not as an agent, so it needs no slot. A dry run only says what it would review."""
+    clients = {board[0]: board[2] for board in boards}
+    shared = load_shared()
+    now = datetime.now(timezone.utc)
+    # One Codex call per turn (F17): a call can take up to REVIEW_TIMEOUT_SECONDS, and several in one turn would make
+    # the heartbeat stale. The other due issues wait for the next turn; their passes and holds are not delayed.
+    budget = {"left": CODEX_REVIEWS_PER_TURN}
+    for path, item in candidates:
+        if not codex_due(item, user_id, now):
+            continue
+        if dry_run:
+            log("Would review #{} with Codex.".format(item.id))
+            continue
+        client = clients.get(path)
+        if client is None:
+            continue
+        try:
+            log(codex_review_item(client, item, user_id, shared, state, budget))
+        except GitHubError as error:
+            log("Codex review of #{} waits: {}".format(item.id, error))
+
+
 def check_repos(config):
     """Logs repos in the config whose local path is missing. Returns the usable ones."""
     usable = {}
@@ -749,6 +1200,8 @@ def start_launches(launches, envs, state, dry_run, announce=None):
         description = "/goat-{} {} on {} in {}".format(launch["role"], launch["label"], launch["model"], path)
         run = start_agent(launch, path)
         state["runs"].append(run)
+        record_issue_event(run.get("repo"), run.get("item"), "start", "{} agent started.".format(run["role"]),
+                           role=run["role"])
         state["attempts"][launch["attemptKey"]] = state["attempts"].get(launch["attemptKey"], 0) + 1
         log("Started: {} (pid {})".format(description, run["pid"]))
         if announce is not None:
@@ -811,6 +1264,8 @@ def escalate_stalled(candidates, user_id, boards, running_items, attempts, now, 
         try:
             add, remove = label_changes(item, goat_status=STALLED)
             client.set_labels(item.id, add=add, remove=remove)
+            record_issue_event(item.board_id, item.id, "stalled", "{} agent ran {} times and changed nothing.".format(
+                role, MAX_ATTEMPTS), role=role)
         except GitHubError as error:
             log("Could not mark {} stalled: {}. If the label is missing, run `goat.py setup-repo` in {}.".format(
                 name, error, repo_path))
@@ -881,6 +1336,8 @@ def run_autopilot(config, state, boards, user_id, now, dry_run, webhook=None):
                 url or "https://github.com/{}/actions".format(repo)), "the red CI message")
 
         def on_merged(item, pr):
+            record_issue_event(item.board_id, item.id, "merged", "Autopilot merged PR #{}.".format(pr.get("number", "")),
+                               role="autopilot")
             say(webhook, messenger.dispatcher_message(
                 "autopilot merged {} for #{} (Review passed, checks green).".format(pr["url"], item.id), shared,
                 owner_name, "#{} {}".format(item.id, item.name), item.url), "the autopilot merge message")
@@ -1071,6 +1528,11 @@ def tick(config, state, dry_run):
         return TickResult(slot_skipped=False, github_failed=github_failed)
     running_items = {run["item"] for run in state["runs"]}
     now = datetime.now(timezone.utc)
+    clients = {(board[3] or {}).get("repo"): board[2] for board in boards if (board[3] or {}).get("repo")}
+    for line in process_review_requests(state, user_id, clients, shared_loader=load_shared):
+        log(line)
+    if providers.review_provider(config) == "codex":
+        codex_reviews(config, candidates, user_id, boards, dry_run, state)
     run_autopilot(config, state, boards, user_id, now, dry_run, webhook)
     if config["coordinator"].get("autoAdvanceMerged", DEFAULT_AUTO_ADVANCE_MERGED):
         advance_merged_boards(boards, user_id, dry_run, webhook, team.owner(config)["name"], config, state)
@@ -1089,6 +1551,7 @@ def tick(config, state, dry_run):
         running_per_repo=running_per_repo, max_per_repo=max_per_repo,
         running_per_role=running_per_role, max_per_role=max_per_role,
     )
+    launches = hold_review_launches(launches, config)
     mark_autopilot(config, launches)
     # Count this turn's stage launches as running for what comes next.
     for launch in launches:
@@ -1289,6 +1752,12 @@ def command_run(args):
                  ".env: {}".format(", ".join(shell_board_settings)))
     if shutil.which("claude") is None:
         sys.exit("The claude command is not on PATH.")
+    if providers.review_provider(config) == "codex":
+        if shutil.which("codex") is None:
+            sys.exit("review.provider is codex, but the codex command is not on PATH.")
+        if not hasattr(GitHubClient, "pr_review"):
+            sys.exit("review.provider is codex, but goat/github.py has no pr_review read yet. Keep review.provider "
+                     "claude until it lands.")
     if shutil.which("gh") is None:
         sys.exit("The gh command is not on PATH. Install the GitHub CLI and run `gh auth login`.")
     os.makedirs(STATE_DIR, exist_ok=True)

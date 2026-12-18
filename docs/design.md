@@ -199,7 +199,68 @@ Every token an agent reads stays in its context and is read again, from the prom
 - **Lean launches** (`LEAN_FLAGS` in `goat/coordinator.py`). Headless agents start with `--strict-mcp-config`, so the developer's MCP servers and connectors (none of which an agent uses; QA drives Playwright from the shell) stay out, and `--exclude-dynamic-system-prompt-sections`, so agents in different worktrees share one cached system prompt. On the owner's machine this cut the starting context of every step from about 48k to 31k tokens.
 - **Effort per role** (`effort` in `goat-config.json`, passed as `claude --effort`). Plan, Implement, Review and the project manager stay on `high`; Intake, Retro and QA, which summarize or follow a checklist, run on `medium`. A role missing from the section uses `DEFAULT_EFFORT` in `goat/choose.py`; an unknown level is ignored.
 
+## Retro proposals
+
+`goat/retro_proposals.py` reads the saved retro notes (`## Went badly` and `## Suggestions` bullets) and groups bullets that say roughly the same thing, by word overlap, across two or more different notes. `goat.py retro-proposals` prints them with their source notes. It is read-only and creates no issue, which keeps the decision with a person. The aggregate retro agent does a similar job and can write issues; this view does not.
+
+## Review providers
+
+`review.provider` selects who reviews a PR: `claude` (the Review agent, the default) or `codex` (a read-only Codex CLI call made by the coordinator). Under `codex` the Review agent is never launched, so Claude cannot stand in for a required Codex review.
+
+- The Codex call is read-only and ephemeral, in an empty folder, with the environment limited to `ALLOWED_ENV` in `goat/providers.py`. It returns a JSON result that must match `goat/review_result.py` exactly; anything else (a timeout, a non-zero exit, a malformed or stale result) is a hold, never a pass.
+- The judge: a `return` verdict or any P0 or P1 finding returns the PR, even under a pass verdict; an unexcepted P2 holds; no supplied Test evidence holds; a failing supplied test returns.
+- One Codex call per turn (`CODEX_REVIEWS_PER_TURN`), each at most 180 seconds. That leaves about two minutes of margin under the 300-second heartbeat threshold for the rest of the turn. It is a margin, not a guarantee (see Known limits). A stack takes one turn per PR. Results are cached per `owner/name#issue`, per PR, head and base.
+- Codex does not run tests. Its verdict depends on the Test evidence the Implement agent wrote; that evidence is self-reported. For autopilot repos the independent check is a named CI check (`autopilot.requiredChecks`) and the hosted `goat/tests` status.
+
+## Re-review requests
+
+A person can ask for a fresh Codex review of an issue from the terminal view (`R`). The request is a file in `~/.goat-ai/coordinator/review-requests/`, one per issue, created exclusively, so a second request waits as the first. The coordinator takes it at the start of its next turn:
+
+1. It re-reads the issue from GitHub. It refuses the request if the issue is not the owner's, not at the Review stage, or missing, and records the refusal.
+2. It waits, keeping the file, if an agent holds the claim or GitHub cannot be read or written.
+3. Otherwise it clears the issue's cached Codex passes, posts a note, and sets `goat:ready` through `label_changes`. A ready issue gets no note. The Codex review then runs on a later turn.
+
+It never merges and never approves a gate.
+
+## Event log and metrics
+
+The coordinator is the only writer of `~/.goat-ai/events.sqlite3` (`goat/events.py`). Each row is a decision with a deduplication key (repository, issue, time, role, decision, head SHA, reason), so a retried write is stored once. Fields are fixed: no prompt, agent output or credential is stored, and reasons are short, redacted and single-line. A failed write is logged and never stops a turn.
+
+Recorded: `start`, `finished` (exit code and duration), `stalled`, `merged` (autopilot), Codex `pass`, `return` and `hold`, `re-review`, and `re-review-refused`.
+
+Not recorded: Claude review outcomes, label changes made by agents through their skills, human approvals, and any cost or token count. Analytics (`goat/analytics.py`) is a pure, read-only module over those rows. Its first-pass rate is Codex-only and per issue stack: it uses the issue-level "pass" or "return" written at the stack handoff (no review SHA), not the per-PR "pr-*" rows, which keep the review durations. A stack whose first part passes and whose second part returns is not a first pass. The rate is labeled that way everywhere it appears. Cycle time runs from an issue's first recorded event to its merge. Cost is reported as unknown.
+
+## Limits
+
+These are the limits the code enforces. There is no monetary spend cap and no token budget (F27), and no limit on how long an agent run may last.
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| `maxAgents`, `maxAgentsPerRepo`, `maxAgentsByRole` | 3 total by default | cap concurrent work |
+| `intervalSeconds` | 900 by default | time between turns |
+| Early turns | wait 60 s, up to 3 retries | start waiting work quickly without spinning |
+| Attempts before stalled | 2 | stop an agent that changes nothing |
+| Claim lease | 30 minutes | a dead agent's claim expires |
+| Codex call | 180 s, one per turn | margin of about 120 s under the 300 s heartbeat threshold, not a guarantee |
+| Codex returns per issue | 2 | then a person decides |
+| PRs per Codex stack | 8 | bound one review |
+| Re-review queue | 50 | bound the request folder |
+| Autopilot `inFlight`, `maxStartsPerDay` | 2 and 10 by default | bound autopilot work |
+
+## Local and hosted enforcement
+
+Local enforcement is the coordinator and the agents' deny rules, on the developer's machine. It is only as strong as that machine's `gh` login and the coordinator's uptime. Hosted enforcement is GitHub's branch protection and required checks, and CODEOWNERS on the workflow folders. The autopilot never merges into `main` or `master`, whatever the hosted settings say. The split is described for users in the README and in [docs/pr-workflow.md](pr-workflow.md).
+
 ## Known limits
+
+- Codex does not run tests, and its evidence is self-reported (F15). Only a named CI check is independent, and only in autopilot repos under `codex`.
+- Heartbeat margin: the coordinator is blocked while a Codex call runs (up to 180 s), so the heartbeat cannot report then. The rest of the turn has about 120 s of margin under the 300 s threshold. That is not a guarantee: a slow GitHub call or other slow step in the same turn can use it up, and the heartbeat then reads stale while the coordinator is still working. Not measured live. A non-blocking review would remove this risk.
+- `goat/providers.py` defaults the bare Codex primitive to 180 s, the same as the review. A test checks the default against the heartbeat margin (F25).
+- The event log records the coordinator's decisions only. A Claude review's outcome, and label changes made by agent skills, are not recorded, so the analytics are incomplete for those.
+- No monetary spend cap exists, and no token data is recorded. Cost is unknown. This documentation does not estimate it (F27).
+- No limit on agent run length exists. A stuck agent holds its slot until it exits.
+
+Older limits:
 
 - The claim is not atomic (see Claims).
 - `board_items` reads at most 500 issues that carry a `goat:` or `stage:` label, newest first. A repo with more needs paging.

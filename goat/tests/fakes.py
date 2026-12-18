@@ -69,6 +69,8 @@ class FakeClient:
                        for name, color, description in fb.all_labels()}
         self.milestones = {}
         self.open_prs = []
+        # Codex review reads: PR number -> pr_review() dict (see goat/coordinator.py codex_review_item).
+        self.pr_reviews = {}
         self.merged_prs = []
         self.default = "main"
         # Merge commits that are part of the default branch (for PRs that were merged into another branch).
@@ -77,6 +79,7 @@ class FakeClient:
         # Autopilot: PR number -> pr_status() dict, and what was merged, re-targeted and closed.
         self.pr_statuses = {}
         self.merged = []
+        self.merged_heads = {}
         self.retargeted = []
         self.closed = []
         self.merge_error = None
@@ -129,6 +132,9 @@ class FakeClient:
         except KeyError:
             raise ItemNotFound("GitHub: not found (#{})".format(number))
 
+    def pr_review(self, number):
+        return copy.deepcopy(self.pr_reviews[int(number)])
+
     def pr_status(self, number):
         return copy.deepcopy(self.pr_statuses[int(number)])
 
@@ -159,10 +165,16 @@ class FakeClient:
                 item["labels"].append(name)
         self._wrote("labels", int(number), {"add": list(add), "remove": list(remove)})
 
-    def merge_pr(self, number, method):
+    def merge_pr(self, number, method, head_sha):
+        # Like `gh pr merge --match-head-commit`: refused without a head, and refused when the head has moved.
+        if not head_sha:
+            raise GitHubError("merge needs the reviewed head commit")
+        if int(number) in self.pr_statuses and self.pr_statuses[int(number)].get("head_sha") != head_sha:
+            raise GitHubError("GitHub: the head commit of PR #{} changed (expected {})".format(number, head_sha))
         if self.merge_error:
             raise GitHubError(self.merge_error)
         self.merged.append((int(number), method))
+        self.merged_heads[int(number)] = head_sha
         self.open_prs = [pr for pr in self.open_prs if pr["number"] != int(number)]
         self._wrote("merge", int(number), method)
 

@@ -22,7 +22,8 @@ import re
 import sys
 
 from goat import board as fb
-from goat import autopilot, chat, coordinator, doctor, exit_codes, health, retro_facts, retros, setup, suggestions, team, views, views_json
+from goat import autopilot, chat, coordinator, doctor, exit_codes, health, retro_facts, retro_proposals, retros, setup, suggestions, team, views, views_json
+from goat import tui_model, tui_sources
 from goat.actions import POST_KINDS, Goat, GoatError, refuse_ready_when_headless, utc_now
 from goat.cleanup import clean_up
 from goat.config import REPO_ROOT, ConfigError, load_board, load_shared, main_checkout, project_env
@@ -413,6 +414,16 @@ def command_retro_save(args):
     print("Saved retro note {}.".format(path))
 
 
+def command_retro_proposals(args):
+    """Recurring items in the saved retro notes, for a person to read. Read-only: no issue is created (T18)."""
+    result = retro_proposals.report()
+    if args.json:
+        print_json(result)
+        return
+    for line in retro_proposals.text_lines(result):
+        print(line)
+
+
 def command_retro_pending(args):
     """The retro notes that no aggregate has read, the last aggregate time, and the reports. Local files only."""
     data = {
@@ -537,6 +548,22 @@ def command_backlog(args):
         print("- #{number} {title}: {reason}".format(**entry))
     if not view["blocked"]:
         print("- none")
+
+
+def command_tui(args):
+    """The terminal command center (T14-T15). --once prints the same view as text, and --demo shows labeled fixtures."""
+    load = tui_sources.demo_snapshot if args.demo else tui_sources.live_snapshot
+    if args.once:
+        now = utc_now()
+        view = tui_model.build_view(load(now, None), now)
+        for line in tui_model.render_lines(view, tui_model.new_ui(), width=args.width):
+            print(line)
+        return 0
+    if not sys.stdout.isatty():
+        print("goat.py tui needs a terminal. Use --once to print the view as text.", file=sys.stderr)
+        return 2
+    from goat import tui  # curses is loaded only for the interactive view, so the other commands never need it.
+    return tui.run(load, refresh_seconds=args.refresh)
 
 
 def command_pick(args):
@@ -667,6 +694,13 @@ def build_parser():
         "--stop", action="store_true", help="also interrupt the agents running now")
     add("resume", coordinator.command_resume, "undo pause: the coordinator starts work again", GOAT + " resume",
         item=False)
+    tui_command = add("tui", command_tui, "terminal view of the board, agents, Codex reviews, inbox and logs (people only)",
+                      GOAT + " tui", item=False)
+    tui_command.add_argument("--demo", action="store_true", help="show labeled fixtures instead of your repo")
+    tui_command.add_argument("--once", action="store_true", help="print the view as text and exit (no terminal needed)")
+    tui_command.add_argument("--width", type=positive_int, default=100, help="line width for --once (default 100)")
+    tui_command.add_argument("--refresh", type=positive_int, default=tui_model.REFRESH_SECONDS,
+                             help="seconds between reads (default {})".format(tui_model.REFRESH_SECONDS))
 
     add("chat", command_chat, "resume the issue's agent session in this terminal, for a live discussion",
         GOAT + " chat 14").add_argument(
@@ -680,6 +714,10 @@ def build_parser():
         GOAT + " retro-facts 14").add_argument("--json", action="store_true", help=json_help)
     add("retro-save", command_retro_save, "save the retro note of a closed issue (local file, not GitHub)",
         heredoc("retro-save 14")).add_argument("--file", required=True, help="Markdown file, or - for stdin")
+    proposals_command = add("retro-proposals", command_retro_proposals,
+                            "recurring items in the retro notes, for you to read (read-only: creates no issue)",
+                            GOAT + " retro-proposals --json", item=False)
+    proposals_command.add_argument("--json", action="store_true", help=json_help)
     add("retro-pending", command_retro_pending,
         "retro notes that no aggregate has read, the last aggregate time, and the aggregate reports",
         GOAT + " retro-pending --json", item=False).add_argument("--json", action="store_true", help=json_help)

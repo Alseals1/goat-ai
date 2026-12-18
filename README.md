@@ -261,6 +261,10 @@ The coordinator starts it when at least 15 notes wait **and** at least 3 days pa
 
 `repo` is a key of `repos`. If no entry matches, the coordinator logs that and does not start the aggregate.
 
+### Recurring items (read-only)
+
+`python3 ~/.goat-ai/goat.py retro-proposals` reads the saved retro notes and lists the problems and suggestions that recur in two or more of them, with the notes each came from. It is read-only: it creates no issue, writes no file and makes no GitHub call. Deciding whether to open an issue is yours.
+
 ## QA
 
 The QA agent (`/goat-qa`, on Sonnet) uses the app the way a first-time user would. It is not a stage agent: it never claims an issue and never blocks a merge. The coordinator starts it only in an [autopilot](#autopilot) repo, after each merge. Run it in the project repo's main checkout when you want the app exercised, for example after a batch of PRs merged:
@@ -474,11 +478,130 @@ git tag vX.Y.Z <merge commit>
 git push origin vX.Y.Z
 ```
 
+## Review with Codex (optional)
+
+By default the Review agent is Claude. You can run the review with the Codex CLI instead, in the coordinator, without an agent session. Set it in `~/.goat-ai/config.json`:
+
+```json
+"review": { "provider": "codex" }
+```
+
+Setup:
+
+- The `codex` command must be on `PATH` and logged in to the Codex CLI. The coordinator refuses to start otherwise, with the message `review.provider is codex, but the codex command is not on PATH.`
+- Codex runs read-only, in an empty folder, with an empty environment except `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `CODEX_HOME` and `OPENAI_API_KEY`. It gets the PR diff, the spec and the supplied Test evidence on stdin, and it does not run the project's tests.
+- In an autopilot repo, `autopilot.requiredChecks` must name at least one CI check, for example `["test"]`, or the coordinator refuses to start. Review records are then required, and cannot be turned off.
+
+What it does, on each turn:
+
+- One Codex call at most per turn, and at most 180 seconds per call. That leaves a margin of about two minutes under the 300-second heartbeat threshold for the rest of the turn. It is a margin, not a guarantee: if the rest of the turn is slow (a slow GitHub call, for example), the heartbeat can still look stale for that turn. See the known risks in [docs/design.md](docs/design.md#known-limits).
+- A stack is reviewed one PR per turn. Passes are cached per repo, issue, PR, head and base. A new push to a PR starts its review again.
+- A `return` sends the issue back to Implement with the findings. After two returns, or a P2 finding with no exception, it holds for you.
+- A P2 finding passes only with an exception comment from your own account: `goat-exception: <finding id> <head SHA>` on its own line.
+- A passing stack goes to `goat:merge-review` with one review record per PR, and the autopilot merges from there.
+
+What Codex does not do: it does not run the tests. The Test evidence section is written by the Implement agent, so it is self-reported. For autopilot repos, the independent check is the named CI check and the `goat/tests` status (see [Local and hosted enforcement](#local-and-hosted-enforcement)).
+
+To ask for a fresh review of an issue, use `R` in the terminal view (below). The coordinator clears that issue's cached passes on its next turn and sets `goat:ready`. It never merges.
+
+## Terminal view
+
+```sh
+python3 ~/.goat-ai/goat.py tui            # interactive; needs a terminal
+python3 ~/.goat-ai/goat.py tui --once     # print the same view as text
+python3 ~/.goat-ai/goat.py tui --demo     # labeled made-up data; changes nothing
+```
+
+The view has six panels: **Board** (your issues and the exact next step of each), **Agents** (running agents, and any review provider that is unavailable, with the reason), **Reviews** (Codex passes waiting for the rest of a stack, and re-review requests waiting for the coordinator), **Inbox** (what waits for a person), **Logs** (recent decisions from the event log) and **Summary** (metrics, see below). A board read older than 5 minutes is marked STALE, and a failed read says why. The view never shows an old board as fresh.
+
+| Key | Does |
+| --- | --- |
+| `j` / `k`, arrows | move the cursor |
+| `Tab`, `1`-`6` | switch panel |
+| `Enter` | show the selected row's detail |
+| `/` | search every panel; `Enter` or `Esc` to finish, `Esc` clears |
+| `f` | Summary panel: cycle the repo filter (all repos, then each repo) |
+| `p` / `r` | pause / resume the coordinator (asks first; `y` confirms) |
+| `R` | ask for a fresh Codex review of the selected issue (asks first; `y` confirms) |
+| `?` | help |
+| `q` | quit (in detail or help, `q` goes back) |
+
+There is no merge key. Pause, resume and re-review run the coordinator's own handlers. The view itself only reads files and GitHub.
+
+## Event log and metrics
+
+The coordinator writes a local log to `~/.goat-ai/events.sqlite3`. It records what happened and how long it took: the start and finish of each agent run (with its duration and exit code), stalls, autopilot merges, Codex decisions (pass, return, hold, with the head SHA and the model's run time), and re-review requests and refusals. Each row holds the repository, the issue number, the time, the role, the provider, the duration, the review head SHA, the decision and a reason of at most 200 characters. Token-shaped text is replaced before it is written. Prompts, agent output and credentials are not stored.
+
+The log is local and never decides anything. GitHub stays the record of what happened. Deleting the file loses history only.
+
+The Summary panel reads the log, read-only:
+
+- **Codex first-pass rate**: of the issues whose stack Codex handed off, the share whose first handoff was a pass. It is counted per issue stack, at the handoff: a stack whose first part passes and whose second part returns is not a first pass. Per-PR decisions (`pr-pass`, `pr-return`, `pr-hold`) are kept for durations and are not used for the rate. It covers Codex reviews only. Claude reviews are not recorded, so the rate says nothing about them.
+- **Rounds per issue**: implement agent starts per issue. This is attempts, not hours.
+- **Cycle time**: from an issue's first recorded event to its autopilot merge, median in hours. Open issues are counted separately.
+- **Codex review time**: the median model run.
+- **Cost**: always `unknown`. The log records no cost, and nothing here estimates one.
+
+## Limits, retries and spend
+
+| What | Limit | Where |
+| --- | --- | --- |
+| Agents running at once | `maxAgents` (default 3), with optional `maxAgentsPerRepo` and `maxAgentsByRole` | `coordinator` in config |
+| Turn interval | `intervalSeconds` (default 900). An early turn waits 60 seconds after an agent ends, with up to 3 retries | `goat/early_ticks.py` |
+| Claim length | 30 minutes, renewed by the agent | `goat/config.py` |
+| Retries of a stalled item | 2 agent attempts that change nothing, then `goat:stalled` until a person sets `goat:ready` | `goat/choose.py` |
+| GitHub calls | rate limits and network errors retried twice | `goat/github.py` |
+| Codex calls | one per turn; 180 seconds each | `goat/review_result.py` |
+| Codex returns per issue | 2, then a hold | `goat/coordinator.py` |
+| PRs in one Codex stack | 8 | `goat/coordinator.py` |
+| Re-review requests waiting | 50 | `goat/coordinator.py` |
+| Autopilot in flight | `inFlight` (default 2) | `autopilot` in config |
+| Autopilot starts per day | `maxStartsPerDay` (default 10) | `autopilot` in config |
+| Autopilot send-backs per issue | 2, then a hold | `goat/autopilot.py` |
+| PR with no checks in a repo with CI | held after 30 minutes | `goat/autopilot.py` |
+| Heartbeat | stale after 300 seconds without a report | `goat/health.py` |
+
+**Spend.** There is no monetary spend cap and no token budget. `maxStartsPerDay` caps autopilot starts, not spend, and nothing caps the length of an agent run. Cost is not recorded anywhere, and this documentation does not estimate it.
+
+## Local and hosted enforcement
+
+The rules come in two layers, and they do different jobs.
+
+- **Local (the coordinator and the agents' settings, on the developer's machine).** The coordinator makes every merge, gate approval, Codex decision and label change in code, as you. Agents cannot merge, approve a gate or call `gh api`, `gh issue` or `gh label` (deny rules in `agent-settings.json`, and checks in code). A coordinator that is not running enforces nothing. Anyone with your `gh` login can do the same things.
+- **Hosted (GitHub).** The repo itself decides what can merge, through branch protection and required status checks. Require the `goat/tests` status (the hosted test verdict, [docs/pr-workflow.md](docs/pr-workflow.md)) and your CI checks, and protect `.github/workflows` and `.github/goat` with CODEOWNERS. Without these, a merge is only as safe as the local coordinator.
+
+The autopilot never merges into `main` or `master`, whatever the hosted settings. The hosted test status runs on the pull request's head commit, not on the result of merging it into the base (see [docs/pr-workflow.md](docs/pr-workflow.md#what-the-status-does-not-test-f18)).
+
+## Rollback and troubleshooting
+
+**Back to Claude reviews.** Change `review.provider` to `claude` (or delete the `review` section) and run `python3 ~/.goat-ai/goat.py stop`, then `run` again. Cached Codex passes are not used under Claude. Autopilot review records are then optional again, which means a merge can happen without one, so check `requireReviewRecord` and `requiredChecks` before you rely on it.
+
+**Stop everything.** `python3 ~/.goat-ai/goat.py pause` stops new work; `stop` interrupts running agents.
+
+**Remove the event log.** Delete `~/.goat-ai/events.sqlite3`. The coordinator recreates it. GitHub is not affected.
+
+**Clear waiting re-reviews.** Delete the `.json` files in `~/.goat-ai/coordinator/review-requests/`.
+
+**Hosted rollback.** Remove the two workflow files and the `goat/tests` requirement from branch protection. Nothing else depends on them.
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `review.provider is codex, but the codex command is not on PATH` | Install the Codex CLI and log in, then `run` again. |
+| The coordinator refuses with `requiredChecks must name at least one CI check` | Set `autopilot.requiredChecks` to a check that runs on every PR. |
+| The view says `Board STALE` or `Board unavailable` | Check `gh auth status` and your network. The last good rows are kept, marked. |
+| `goat.py tui needs a terminal` | Run it in a terminal, or use `--once`. |
+| A Codex review holds: `no supplied test evidence` | The Implement agent must write the Test evidence section. Re-run the review after it does. |
+| A re-review says `waits: an agent holds its claim` | Wait for the agent to finish. The request stays queued. |
+| `Could not record an event` in the log | The event file cannot be written. Check the disk and the permissions of `~/.goat-ai`. The turn continues. |
+| `Dropped N Codex review cache entries` after an upgrade | Expected once. Those issues get one fresh Codex review. |
+| Heartbeat stale in `goat.py status` | A GitHub call or a Codex run is blocking the turn. It recovers when the call returns. |
+
 ## Tests
+
 
 ```sh
 python3 -m unittest discover -s goat/tests -t . -v
 python3 skills/goat-board/tests/test_run_usage.py
 ```
 
-The tests use an in-memory fake of GitHub (`goat/tests/fakes.py`) and temporary git repos. They never call GitHub.
+The tests use an in-memory fake of GitHub (`goat/tests/fakes.py`) and temporary git repos. They never call GitHub. The event log and the coordinator state are redirected to a temporary folder for the whole run, so a test cannot write to `~/.goat-ai`. `test_events.py` checks that.
