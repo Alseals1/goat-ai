@@ -250,3 +250,83 @@ class BranchCiTests(unittest.TestCase):
         runs = [self.run_(url="rerun"), self.run_(conclusion="failure", url="first try"),
                 self.run_(workflow="Lint", conclusion="skipped")]
         self.assertEqual(self.ci(runs), ("pass", "rerun"))
+
+
+class PrHeadTests(unittest.TestCase):
+    HEAD = "e" * 40
+
+    def test_pr_status_reads_the_head_commit_and_base_branch(self):
+        runner = Runner((["pr", "view"], json.dumps({
+            "number": 109, "url": "u", "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE",
+            "baseRefName": "dev", "headRefName": "goat/9-a", "headRefOid": self.HEAD.upper(),
+            "statusCheckRollup": [], "updatedAt": "2026-11-12T11:50:00Z"})))
+        status = client(runner).pr_status(109)
+        self.assertEqual(status["head_sha"], self.HEAD)
+        self.assertEqual(status["base"], "dev")
+        self.assertIn("headRefOid", runner.calls[0][0][runner.calls[0][0].index("--json") + 1])
+
+    def test_a_missing_head_is_none_not_a_guess(self):
+        runner = Runner((["pr", "view"], json.dumps({"number": 109, "state": "OPEN"})))
+        self.assertIsNone(client(runner).pr_status(109)["head_sha"])
+
+
+class MergeHeadTests(unittest.TestCase):
+    HEAD = "e" * 40
+
+    def test_a_merge_is_conditional_on_the_reviewed_head(self):
+        runner = Runner((["pr", "merge"], ""))
+        client(runner).merge_pr(109, "squash", self.HEAD)
+        args = runner.calls[0][0]
+        self.assertEqual(args[:3], ["pr", "merge", "109"])
+        self.assertEqual(args[args.index("--match-head-commit") + 1], self.HEAD)
+        self.assertIn("--squash", args)
+
+    def test_no_head_means_no_merge_call_at_all(self):
+        runner = Runner((["pr", "merge"], ""))
+        for bad in (None, "", "abc", "E" * 40, self.HEAD + "\n"):
+            with self.assertRaises(GitHubError):
+                client(runner).merge_pr(109, "squash", bad)
+        self.assertEqual(runner.calls, [])
+
+    def test_the_merge_method_is_still_checked(self):
+        runner = Runner((["pr", "merge"], ""))
+        with self.assertRaises(GitHubError):
+            client(runner).merge_pr(109, "fast-forward", self.HEAD)
+        self.assertEqual(runner.calls, [])
+
+
+class PrReviewTests(unittest.TestCase):
+    HEAD = "f" * 40
+    VIEW = {"number": 109, "state": "open", "baseRefName": "dev", "headRefOid": HEAD,
+            "comments": [{"author": {"login": "me"}, "body": "hi", "createdAt": "x"},
+                         {"author": None, "body": "ghost"}]}
+
+    def test_reads_head_base_diff_and_comments_read_only(self):
+        runner = Runner((["pr", "view"], [json.dumps(self.VIEW), json.dumps({"headRefOid": self.HEAD})]),
+                        (["pr", "diff"], "diff --git a/x b/x\n"))
+        review = client(runner).pr_review(109)
+        self.assertEqual(review["state"], "OPEN")
+        self.assertEqual((review["head_sha"], review["base"]), (self.HEAD, "dev"))
+        self.assertEqual(review["diff"], "diff --git a/x b/x\n")
+        self.assertEqual(review["comments"], [{"author": "me", "body": "hi"}, {"author": "", "body": "ghost"}])
+        self.assertEqual(review["repo"], "me/app")
+        # Reads only: no write subcommand was run.
+        self.assertTrue(all(args[0] in ("pr",) and args[1] in ("view", "diff") for args, _ in runner.calls))
+
+    def test_a_head_that_moves_during_the_read_is_refused(self):
+        runner = Runner((["pr", "view"], [json.dumps(self.VIEW), json.dumps({"headRefOid": "e" * 40})]),
+                        (["pr", "diff"], "diff"))
+        with self.assertRaises(GitHubError):
+            client(runner).pr_review(109)
+
+    def test_a_missing_head_is_refused(self):
+        view = dict(self.VIEW, headRefOid="")
+        runner = Runner((["pr", "view"], [json.dumps(view), json.dumps({"headRefOid": ""})]), (["pr", "diff"], "d"))
+        with self.assertRaises(GitHubError):
+            client(runner).pr_review(109)
+
+    def test_a_closed_pr_says_so(self):
+        view = dict(self.VIEW, state="MERGED")
+        runner = Runner((["pr", "view"], [json.dumps(view), json.dumps({"headRefOid": self.HEAD})]),
+                        (["pr", "diff"], "d"))
+        self.assertEqual(client(runner).pr_review(109)["state"], "MERGED")

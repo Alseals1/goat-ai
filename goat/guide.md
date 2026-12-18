@@ -114,6 +114,7 @@ Only goat-pm runs `pick`. Any agent may read `backlog`.
 | `retro-facts <item> [--json]` | Shows the issue's local run records, coordinator logs and session digests |
 | `retro-save <item> --file -` | Saves the retro note of a closed issue under `~/.goat-ai/retros/tasks/` |
 | `retro-pending [--json]` | Lists notes no aggregate has read, the time of the last aggregate, and the reports |
+| `retro-proposals [--json]` | Read-only: recurring items in the saved retro notes (two or more notes), for you to read. It creates no issue |
 | `retro-aggregate-save --notes <ids> --file -` | Saves an aggregate report and marks its notes as read |
 
 Only goat-retro and goat-retro-aggregate use these. They read and write local files only, and `retro-save` refuses an issue that is not yours or is still open. See section 14 of the protocol.
@@ -129,6 +130,7 @@ Only goat-retro and goat-retro-aggregate use these. They read and write local fi
 | Command | What it does |
 | --- | --- |
 | `run` | Runs the coordinator, which starts agents for ready issues |
+| `tui` | Terminal view of the board, agents, Codex reviews, inbox and logs. Keys: `j`/`k`, Enter, `/`, `?`, `p`/`r` (pause, resume), `R` (ask for a fresh Codex review of the selected issue, after `y`), `f` (summary repo filter), `q`. The summary panel (key `6`) shows the Codex first-pass rate (Codex only, per issue stack), rounds, cycle time and Codex review time from the local event log; cost is unknown. No merge key. `--once` prints it as text, `--demo` shows labeled fixtures |
 | `stop` | Interrupts the agents the coordinator started |
 | `pause [--stop]` | Pauses the coordinator: no new agent starts, no gate is approved and nothing merges until `resume`. `--stop` also interrupts the agents running now |
 | `resume` | Ends a pause: the coordinator starts work again |

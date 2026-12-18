@@ -25,10 +25,20 @@ def review_handoff():
             "body": "**🤖 Priya · Review agent · handoff · G.O.A.T. 0.1.0**\n\nReady."}
 
 
+HEAD = "c" * 40
+
+
+def record(pr_number, head=HEAD, base="dev", comment_id=2):
+    """A review record comment for PR `pr_number` (what the reviewer read)."""
+    return {"id": comment_id, "created_at": "2026-11-12T10:30:00Z", "author": "me",
+            "body": autopilot.record_text(pr_number, head, base)}
+
+
 def merge_review_item(number, pr_url=None, comments=None):
+    """A merge-review issue whose PR (100 + number) was reviewed at HEAD against dev, unless `comments` says otherwise."""
     return raw_item(number, stage="review", goat_status="merge-review", size="M",
                     pr_url=pr_url or "https://github.com/me/app/pull/{}".format(100 + number),
-                    comments=[review_handoff()] + list(comments or []))
+                    comments=[review_handoff(), record(100 + number)] + list(comments or []))
 
 
 def pr(number, branch, base="dev"):
@@ -36,9 +46,9 @@ def pr(number, branch, base="dev"):
             "base": base, "merge_commit": None, "mergedAt": None}
 
 
-def status(number, draft=False, mergeable="MERGEABLE", checks=None, base="dev"):
+def status(number, draft=False, mergeable="MERGEABLE", checks=None, base="dev", head=HEAD):
     return {"number": number, "url": "https://github.com/me/app/pull/{}".format(number), "state": "OPEN",
-            "draft": draft, "mergeable": mergeable, "base": base, "branch": "goat/x",
+            "draft": draft, "mergeable": mergeable, "base": base, "branch": "goat/x", "head_sha": head,
             "checks": [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]
             if checks is None else checks}
 
@@ -230,19 +240,26 @@ class MergeTests(unittest.TestCase):
         self.assertIn("never merges into `main`", client.comment_bodies(9)[-1])
 
     def test_a_stack_is_merged_bottom_first_with_merge_commits(self):
-        client = self.client(merge_review_item(9))
+        strict = dict(SETTINGS, requireReviewRecord=True)
+        client = self.client(merge_review_item(9, comments=[record(119, base="goat/9-part-1")]))
         client.open_prs = [pr(119, "goat/9-part-2", base="goat/9-part-1"), pr(109, "goat/9-part-1")]
         client.pr_statuses[109] = status(109)
-        client.pr_statuses[119] = status(119)
-        self.merge(client)
+        client.pr_statuses[119] = status(119, base="goat/9-part-1")
+        self.merge(client, strict)
         self.assertEqual(client.merged, [(109, "merge")])
         self.assertIn("1 more part(s)", client.comment_bodies(9)[-1])
-        # Next turn: the upper part moves onto dev first, and is merged on the turn after.
+        # Next turn: the upper part moves onto dev, which sends the issue back to review (its review covered the old base).
         client.merged_prs = [dict(pr(109, "goat/9-part-1"), merge_commit="abc")]
-        self.merge(client)
+        self.merge(client, strict)
         self.assertEqual(client.retargeted, [(119, "dev")])
         self.assertEqual(client.merged, [(109, "merge")])
-        self.merge(client)
+        self.assertIn(autopilot.REVIEW_AGAIN_MARKER, client.comment_bodies(9)[-1])
+        self.assertIn("stage:review", client.items[9]["labels"])
+        # Review reads the new base and records it (GitHub now says the PR targets dev). Only then does the part merge.
+        client.pr_statuses[119]["base"] = "dev"
+        client.items[9]["comments"].append(record(119, base="dev", comment_id=9))
+        client.items[9]["labels"] = ["stage:review", "goat:merge-review"]
+        self.merge(client, strict)
         self.assertEqual(client.merged, [(109, "merge"), (119, "merge")])
 
     def test_a_pr_aimed_at_a_strange_branch_is_held(self):

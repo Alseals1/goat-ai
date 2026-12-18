@@ -133,7 +133,15 @@ Then pick the `release <issue number>` flags by verdict (the handoff goes in thr
 | Verdict | Release |
 | --- | --- |
 | Changes needed | `--stage implement --goat-status ready --risk <level>`. The run record outcome is `sent-back`. |
-| Ready | Run `gh pr ready <number>` for every PR (this takes it out of draft). Then release with `--stage review --goat-status merge-review --risk <level>`. In autopilot this is the go-ahead to merge: never choose it with a `must fix` open or a check failing because of this change. A pending check is fine: the coordinator waits for it. |
+| Ready | Run `gh pr ready <number>` for every PR (this takes it out of draft). Then release with `--stage review --goat-status merge-review --risk <level>`, with one review record line per PR in the handoff (below). In autopilot this is the go-ahead to merge: never choose it with a `must fix` open or a check failing because of this change. A pending check is fine: the coordinator waits for it. |
+
+**Review records (for "Ready" only).** A record says which head and base you reviewed. The autopilot merges a PR only on a record that matches its current head and base. For every open PR of the issue, run `gh pr view <number> --json headRefOid,baseRefName` and put one line in the handoff, exactly in this form, on a line of its own:
+
+```
+<!-- goat:review-record {"pr": <number>, "head": "<headRefOid>", "base": "<baseRefName>"} -->
+```
+
+Read the head at the start of your review (step 3) and again just before the release. If it moved, the diff you reviewed is not the PR any more: do not release to merge review, and say so in the summary. Write no record for a PR you did not review.
 
 ### 10. Tell the developer
 

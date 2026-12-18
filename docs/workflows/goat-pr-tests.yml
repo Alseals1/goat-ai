@@ -1,0 +1,65 @@
+# G.O.A.T. test job (T10, T11): the UNTRUSTED half. Copy to .github/workflows/goat-pr-tests.yml in the target repo.
+# It runs the pull request's own code, so it has read-only permissions and no secrets. It records what it ran as a
+# structured result (goat/verdict.py) and uploads it. It never posts a status: goat-pr-report.yml does that, from the
+# default branch, after this job ends.
+#
+# WHAT THIS PROVES (F18): the job checks out pull_request.head.sha, so it tests the head only: the pull request's own
+# commit, not the result of merging it into the base. A GitHub pull_request run by default uses a merge ref, but this
+# job deliberately does not. So "goat/tests" green does not show that the merged result passes. Also require an
+# up-to-date branch in branch protection if the merged base matters, or add a separate merge test.
+name: G.O.A.T. tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+# A new push, a reopen or a base change cancels the run it supersedes.
+concurrency:
+  group: goat-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # The test command comes from a repository variable (maintainers set it), not from the pull request.
+      TEST_COMMAND: ${{ vars.GOAT_TEST_COMMAND }}
+    steps:
+      # Head only (F18): this is the pull request's head commit, not the merge with the base.
+      - name: Check out the pull request's head commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # Change to the project's runtime.
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run the tests and record what happened
+        run: |
+          mkdir -p result
+          set +e
+          bash -c "$TEST_COMMAND" 2>&1 | tail -n 200
+          code=${PIPESTATUS[0]}
+          set -e
+          # Fails (and so fails the job) when the command or the file is not installed or the command is empty.
+          python3 .github/goat/verdict.py write --head "$HEAD_SHA" --command "$TEST_COMMAND" --exit-code "$code" \
+            --out result/result.json
+          exit "$code"
+
+      - name: Upload the structured result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: goat-tests-result
+          path: result/result.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -196,14 +196,43 @@ class GitHubClient:
 
     def pr_status(self, number):
         """What the autopilot needs before it merges a PR: {"number", "url", "state", "draft", "mergeable", "base",
-        "branch", "checks"}. mergeable is MERGEABLE, CONFLICTING or UNKNOWN. checks is the raw statusCheckRollup list."""
+        "branch", "head_sha", "checks", "updated_at"}. mergeable is MERGEABLE, CONFLICTING or UNKNOWN. head_sha is the
+        head commit (None when GitHub does not say). base is the base branch name. checks is the raw statusCheckRollup."""
         out = self.gh(["pr", "view", str(int(number)), "--repo", self.repo, "--json",
-                       "number,url,state,isDraft,mergeable,baseRefName,headRefName,statusCheckRollup,updatedAt"])
+                       "number,url,state,isDraft,mergeable,baseRefName,headRefName,headRefOid,statusCheckRollup,"
+                       "updatedAt"])
         data = json.loads(out or "{}")
         return {"number": data.get("number"), "url": data.get("url"), "state": (data.get("state") or "").upper(),
                 "draft": bool(data.get("isDraft")), "mergeable": (data.get("mergeable") or "UNKNOWN").upper(),
                 "base": data.get("baseRefName"), "branch": data.get("headRefName"),
+                "head_sha": (data.get("headRefOid") or "").lower() or None,
                 "checks": data.get("statusCheckRollup") or [], "updated_at": data.get("updatedAt")}
+
+    def pr_review(self, number):
+        """What a read-only review reads of one PR, and nothing else: {"repo", "number", "state", "head_sha", "base",
+        "diff", "comments"}. state is OPEN, MERGED or CLOSED. comments are the PR conversation as [{"author", "body"}],
+        author being the login.
+
+        The head is read before and after the diff. If the head moved in between, this raises GitHubError rather than
+        pair a diff with a head it does not belong to. Used by the coordinator's Codex review (goat/coordinator.py).
+        """
+        number = int(number)
+        first = self._pr_view(number, "number,state,baseRefName,headRefOid,comments")
+        diff = self.gh(["pr", "diff", str(number), "--repo", self.repo])
+        again = self._pr_view(number, "headRefOid")
+        if not first["head_sha"] or first["head_sha"] != again["head_sha"]:
+            raise GitHubError("PR #{} changed while it was being read. The review runs again on the next turn.".format(
+                number))
+        return {"repo": self.repo, "number": number, "state": first["state"], "head_sha": first["head_sha"],
+                "base": first["base"], "diff": diff, "comments": first["comments"]}
+
+    def _pr_view(self, number, fields):
+        out = self.gh(["pr", "view", str(number), "--repo", self.repo, "--json", fields])
+        data = json.loads(out or "{}")
+        head = (data.get("headRefOid") or "").lower() or None
+        return {"state": (data.get("state") or "").upper(), "head_sha": head, "base": data.get("baseRefName"),
+                "comments": [{"author": (c.get("author") or {}).get("login", ""), "body": c.get("body") or ""}
+                             for c in data.get("comments") or []]}
 
     def branch_ci(self, branch):
         """GitHub Actions on the branch's newest commit, from its push runs: (state, url of a run or None).
@@ -258,12 +287,17 @@ class GitHubClient:
         if add or remove:
             self.gh(args)
 
-    def merge_pr(self, number, method):
-        """Merges a PR with "squash", "merge" or "rebase". Only the autopilot calls this (goat/autopilot.py), never an
-        agent. The head branch is kept: `goat.py cleanup` removes it once the issue is closed."""
+    def merge_pr(self, number, method, head_sha):
+        """Merges a PR with "squash", "merge" or "rebase", only if its head is still `head_sha` (the commit the review
+        read). GitHub refuses the merge when the head has moved, so a push between the check and the merge cannot slip
+        through. Only the autopilot calls this (goat/autopilot.py), never an agent. The head branch is kept:
+        `goat.py cleanup` removes it once the issue is closed."""
         if method not in ("squash", "merge", "rebase"):
             raise GitHubError("Unknown merge method {!r}.".format(method))
-        self.gh(["pr", "merge", str(int(number)), "--repo", self.repo, "--" + method])
+        if not re.fullmatch(r"[0-9a-f]{40}", head_sha or ""):
+            raise GitHubError("A merge needs the reviewed head commit (40 hex characters), never a bare merge.")
+        self.gh(["pr", "merge", str(int(number)), "--repo", self.repo, "--" + method,
+                 "--match-head-commit", head_sha])
 
     def set_pr_base(self, number, base):
         """Points a PR at another base branch: a stack part whose part below was merged moves to the default branch."""

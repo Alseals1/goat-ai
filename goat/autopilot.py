@@ -31,11 +31,12 @@ import re
 from datetime import datetime, timezone
 
 from goat import board as fb
-from goat import team
+from goat import providers, team
 from goat.github import GitHubError, ItemNotFound
 from goat.merge import branch_item_id
 
-DEFAULTS = {"repos": [], "inFlight": 2, "maxStartsPerDay": 10, "mergeMethod": "squash", "qa": True}
+DEFAULTS = {"repos": [], "inFlight": 2, "maxStartsPerDay": 10, "mergeMethod": "squash", "qa": True,
+            "requiredChecks": [], "requireReviewRecord": False}
 MERGE_METHODS = ("squash", "merge", "rebase")
 # The autopilot never merges into these. Promoting the default branch to production is a person's step.
 NEVER_MERGE_INTO = ("main", "master")
@@ -61,6 +62,20 @@ APPROVED_MARKER = "<!-- goat:autopilot-approved -->"
 MERGED_MARKER = "<!-- goat:autopilot-merged -->"
 SEND_BACK_MARKER = "<!-- goat:autopilot-sendback -->"
 HOLD_MARKER = "<!-- goat:autopilot-hold -->"
+REVIEW_AGAIN_MARKER = "<!-- goat:autopilot-review -->"
+# A review record: what the reviewer read. One line per review, written by the coordinator's Codex review and by the
+# Review agent, as: <!-- goat:review-record {"pr": 109, "head": "<40 hex>", "base": "dev"} -->.
+# Only when autopilot.requireReviewRecord is true (forced true for review.provider "codex"), the merge needs the newest
+# record for the PR, written by the owner's login, to match the PR's current head and base. Anything else sends the issue
+# back to review, or holds when there is no record. With the flag off, the merge behaves as before and the head is
+# pinned at merge time only.
+#
+# Shared login limit: every G.O.A.T. agent posts under the owner's own gh login, so a record that an agent writes under
+# that login is indistinguishable from the coordinator's. The trust boundary is the owner's account. A separate bot login
+# (see "Open decisions" in docs/design.md) would separate them.
+RECORD_PREFIX = "<!-- goat:review-record "
+RECORD_LINE = re.compile(r"^<!-- goat:review-record (\{.*\}) -->$", re.MULTILINE)
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 QA_MARKER = "<!-- goat:autopilot-qa -->"
 STARTED_MARKER = "<!-- goat:autopilot-started -->"
 
@@ -84,7 +99,7 @@ def settings(config):
     Every repo listed must also be in the config's "repos", so a typo cannot quietly leave autopilot off."""
     raw = config.get("autopilot")
     if raw is None:
-        return dict(DEFAULTS, repos=[])
+        return dict(DEFAULTS, repos=[], requireReviewRecord=_require_record(config, None))
     if not isinstance(raw, dict):
         raise SettingsError("autopilot must be an object, for example {\"repos\": [\"owner/name\"]}.")
     found = dict(DEFAULTS)
@@ -104,8 +119,45 @@ def settings(config):
         raise SettingsError("autopilot.mergeMethod must be one of: {}.".format(", ".join(MERGE_METHODS)))
     if not isinstance(found["qa"], bool):
         raise SettingsError("autopilot.qa must be true or false.")
+    checks = found["requiredChecks"]
+    if not isinstance(checks, list) or not all(isinstance(name, str) and name.strip() for name in checks):
+        raise SettingsError("autopilot.requiredChecks must be a list of check names, for example [\"test\"].")
     found["repos"] = list(repos)
+    found["requireReviewRecord"] = _require_record(config, raw)
+    _require_checks(config, found)
     return found
+
+
+def _require_checks(config, found):
+    """With review.provider codex, an autopilot repo must name at least one CI check that runs for every PR. The
+    reviewer cannot run the tests, so without a named check a PR with no CI run could merge on the review alone.
+    Raises SettingsError."""
+    try:
+        provider = providers.review_provider(config)
+    except providers.ProviderError as error:
+        raise SettingsError(str(error))
+    if provider == "codex" and found["repos"] and not found["requiredChecks"]:
+        raise SettingsError("review.provider is codex, so autopilot.requiredChecks must name at least one CI check that "
+                            "runs for every PR, for example [\"test\"]. Without one, a PR with no CI run could merge on "
+                            "the reviewer's word alone.")
+
+
+def _require_record(config, raw):
+    """autopilot.requireReviewRecord: false by default, so existing repos merge as before. Codex reviews always need the
+    record, so the config cannot turn it off while review.provider is codex. Raises SettingsError."""
+    explicit = None if raw is None else raw.get("requireReviewRecord")
+    if explicit is not None and not isinstance(explicit, bool):
+        raise SettingsError("autopilot.requireReviewRecord must be true or false.")
+    try:
+        provider = providers.review_provider(config)
+    except providers.ProviderError as error:
+        raise SettingsError(str(error))
+    if provider == "codex":
+        if explicit is False:
+            raise SettingsError("autopilot.requireReviewRecord cannot be false while review.provider is codex: a Codex "
+                                "pass must be tied to the head it reviewed.")
+        return True
+    return bool(explicit)
 
 
 def is_on(autopilot, repo):
@@ -299,6 +351,83 @@ def send_back(client, item, reason, shared):
     return "Sent #{} back to Implement: {}".format(item.id, reason)
 
 
+def record_text(pr_number, head, base):
+    """The review record line a reviewer writes for PR `pr_number`: the exact head commit and base branch it read."""
+    return "{}{} -->".format(RECORD_PREFIX, json.dumps({"pr": int(pr_number), "head": head, "base": base},
+                                                       sort_keys=True))
+
+
+def parse_records(comments, owner):
+    """Every valid review record among the comments written by `owner` (the owner's gh login), oldest first. A
+    record from anyone else is ignored, and so is a malformed one. See the shared login limit above."""
+    found = []
+    for comment in comments or []:
+        if owner is None or comment.get("author") != owner:
+            continue
+        for match in RECORD_LINE.finditer(comment.get("body") or ""):
+            try:
+                data = json.loads(match.group(1))
+            except ValueError:
+                continue
+            if (isinstance(data, dict) and set(data) == {"pr", "head", "base"}
+                    and isinstance(data["pr"], int) and not isinstance(data["pr"], bool)
+                    and isinstance(data["head"], str) and SHA_RE.match(data["head"])
+                    and isinstance(data["base"], str) and data["base"]):
+                found.append(data)
+    return found
+
+
+def latest_record(item, pr_number, owner):
+    """The newest review record for PR `pr_number` on this issue, written by `owner`, or None."""
+    matching = [record for record in parse_records(item.comments, owner) if record["pr"] == int(pr_number)]
+    return matching[-1] if matching else None
+
+
+def required_checks(rollup, names):
+    """("pass" | "pending" | "fail" | "missing", names) for the checks the config requires by name.
+
+    Unlike checks_verdict, a required check must actually succeed: skipped or neutral does not count. The newest run of
+    each name decides. A name with no run at all is "missing"."""
+    if not names:
+        return "pass", []
+    latest = {}
+    for check in rollup or []:
+        latest[check.get("name") or check.get("context") or ""] = check
+    missing = [name for name in names if name not in latest]
+    if missing:
+        return "missing", missing
+    failing, pending = [], []
+    for name in names:
+        check = latest[name]
+        if "context" in check or check.get("__typename") == "StatusContext":
+            state = (check.get("state") or "").upper()
+            outcome = "pass" if state == "SUCCESS" else ("fail" if state in ("FAILURE", "ERROR") else "pending")
+        elif (check.get("status") or "").upper() != "COMPLETED":
+            outcome = "pending"
+        else:
+            outcome = "pass" if (check.get("conclusion") or "").upper() == "SUCCESS" else "fail"
+        if outcome == "fail":
+            failing.append(name)
+        elif outcome == "pending":
+            pending.append(name)
+    if failing:
+        return "fail", failing
+    return ("pending", pending) if pending else ("pass", [])
+
+
+def send_to_review(client, item, reason, shared):
+    """The PR changed after its review (a new head, a new base): the issue goes back to Review (stage:review and
+    goat:ready), with a note first. Returns a log line. Nothing merges until a fresh review records the new head."""
+    client.create_comment(item.id, "{}\n**🤖 {}** · Autopilot did not merge: {}\n\nBack to review: the reviewer must read "
+                                   "the current head and base and record them. The autopilot merges after that, once the "
+                                   "checks are green.".format(REVIEW_AGAIN_MARKER, team.dispatcher_signature(shared),
+                                                              reason))
+    add, remove = fb.label_changes(item, goat_status=fb.READY, stage="review")
+    client.set_labels(item.id, add=add, remove=remove)
+    mark(item, goat_status=fb.READY, stage="review")
+    return "Sent #{} back to review: {}".format(item.id, reason)
+
+
 def merge_ready(client, items, user_id, now, autopilot, shared, dry_run=False, on_merged=None, on_red=None):
     """Merges, part by part, the PRs of issues that passed review. Returns log lines.
 
@@ -348,7 +477,13 @@ def merge_ready(client, items, user_id, now, autopilot, shared, dry_run=False, o
                 lines.append("Would re-target PR #{} of #{} to {}.".format(part["number"], item.id, default))
             else:
                 client.set_pr_base(part["number"], default)
-                lines.append("Re-targeted PR #{} of #{} to {}.".format(part["number"], item.id, default))
+                if autopilot.get("requireReviewRecord"):
+                    # The base changed, so the recorded review no longer covers this PR: it goes back to review first.
+                    lines.append(send_to_review(client, item, "PR #{} was re-targeted to `{}` after the part below "
+                                                              "merged. A fresh review is needed for its new base.".format(
+                                                                  part["number"], default), shared))
+                else:
+                    lines.append("Re-targeted PR #{} of #{} to {}.".format(part["number"], item.id, default))
             continue
         if branch_ci is None:
             branch_ci = client.branch_ci(default)
@@ -368,6 +503,21 @@ def merge_ready(client, items, user_id, now, autopilot, shared, dry_run=False, o
                      shared)
             lines.append("Held #{}: PR #{} is a draft.".format(item.id, part["number"]))
             continue
+        head = status.get("head_sha")
+        if autopilot.get("requireReviewRecord"):
+            record = latest_record(item, part["number"], user_id)
+            if record is None:
+                reason = ("PR #{} has no review record from {}. The reviewer must record the head and base it read "
+                          "(goat:review-record).".format(part["number"], user_id))
+                if not dry_run:
+                    hold(client, item, reason, shared)
+                lines.append("Held #{}: {}".format(item.id, reason))
+                continue
+            if not head or record["head"] != head or record["base"] != status["base"]:
+                what = "head" if not head or record["head"] != head else "base"
+                reason = "PR #{} changed after its review ({}). A fresh review is needed.".format(part["number"], what)
+                lines.append(reason if dry_run else send_to_review(client, item, reason, shared))
+                continue
         if status["mergeable"] == "CONFLICTING":
             reason = "PR #{} has conflicts with `{}`.".format(part["number"], default)
             lines.append(reason if dry_run else send_back(client, item, reason, shared))
@@ -376,6 +526,23 @@ def merge_ready(client, items, user_id, now, autopilot, shared, dry_run=False, o
         if verdict == "fail":
             reason = "PR #{} has failing checks: {}.".format(part["number"], ", ".join(failing))
             lines.append(reason if dry_run else send_back(client, item, reason, shared))
+            continue
+        required, names = required_checks(status["checks"], autopilot.get("requiredChecks") or [])
+        if required == "fail":
+            reason = "PR #{} has failing required checks: {}.".format(part["number"], ", ".join(names))
+            lines.append(reason if dry_run else send_back(client, item, reason, shared))
+            continue
+        if required in ("missing", "pending"):
+            updated = fb.parse_date(status.get("updated_at") or "")
+            if required == "missing" and updated is not None and (now - updated).total_seconds() > NO_CHECKS_MINUTES * 60:
+                reason = ("required check(s) {} never ran on PR #{} in {} minutes. Check that the workflow runs for "
+                          "this PR.".format(", ".join(names), part["number"], NO_CHECKS_MINUTES))
+                if not dry_run:
+                    hold(client, item, reason, shared)
+                lines.append("Held #{}: {}".format(item.id, reason))
+            else:
+                lines.append("#{} waits: required check(s) {} on PR #{} not finished or not started.".format(
+                    item.id, ", ".join(names), part["number"]))
             continue
         if verdict == "pending" or status["mergeable"] != "MERGEABLE":
             lines.append("#{} waits: PR #{} has checks running or GitHub is still checking it.".format(
@@ -403,7 +570,7 @@ def merge_ready(client, items, user_id, now, autopilot, shared, dry_run=False, o
             lines.append("Would merge PR #{} of #{} ({}).".format(part["number"], item.id, method))
             continue
         try:
-            client.merge_pr(part["number"], method)
+            client.merge_pr(part["number"], method, head)
         except GitHubError as error:
             hold(client, item, "GitHub refused the merge of PR #{}: {}".format(part["number"], error), shared)
             lines.append("Held #{}: merge of PR #{} failed: {}".format(item.id, part["number"], error))

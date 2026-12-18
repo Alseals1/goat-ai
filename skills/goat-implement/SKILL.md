@@ -72,6 +72,20 @@ Run every test, type check and linter that the plan or the repo calls for, and f
 
 Keep it cheap without skipping anything (protocol section 10, "Keeping output short"): while you build, run only the tests for the area you changed; run the whole set once the plan's steps are done, and again after any fix or merge. Trim output with `tail -n 40` or a quiet reporter, and rerun a single failing test for its full message. For a visual check, have a Sonnet subagent look at the screenshots and report in text. When a run's output is long, hand the commands to a Haiku subagent that returns only the failures, each with file, line and message. You still fix them yourself.
 
+**Test evidence (required).** After the final test run on the head you will push, write the Test evidence Doc section. Review and the coordinator read it; a PR cannot pass without it.
+
+```sh
+python3 ~/.goat-ai/goat.py doc <number> --title "Test evidence" --file - <<'EOF'
+- `<exact command, as you ran it>`: pass
+- `<another command>`: fail
+- `<a command you did not run>`: not_run
+EOF
+```
+
+- One line per command, in exactly this form: a dash, the command in backticks, a colon, then `pass`, `fail` or `not_run`. Use no other lines.
+- The status is the actual result of the last run of that command on the head you push. Write `pass` only for a command that passed in that run; write `fail` if it failed; write `not_run` if you did not run it. Never write `pass` for a command you did not run. Say why a command was not run in a checkpoint, not in the section.
+- The section is a whole replacement, so write it again after every push and after every fix. It must describe the head that Review will read.
+
 ### 6. Commit
 
 Keep commits small and clear. Put unrelated changes in separate commits.
@@ -114,11 +128,11 @@ New work, PR stack: one draft PR per part, bottom to top, each based on the part
 - With `gh-stack`: run `gh stack submit --auto` instead of the push and `gh pr create`. Then, for each PR, run `gh pr edit <number> --title <title> --body-file -` with the body described above plus "Part <n> of <m>".
 - Without it: for each part, `git push -u origin <branch>` and `gh pr create --draft --base <branch below>`.
 
-Rework: push to the same branch, then run `gh pr comment` describing what changed and any conflicts resolved in the catch-up. For a stack, use `gh stack push` (or `git push` on each changed branch when `gh-stack` is not in use), and comment on every PR that changed.
+Rework: push to the same branch, then run `gh pr comment` describing what changed and any conflicts resolved in the catch-up. Then rewrite the Test evidence section for the new head (step 5). For a stack, use `gh stack push` (or `git push` on each changed branch when `gh-stack` is not in use), and comment on every PR that changed.
 
 ### 9. Release (protocol section 8)
 
-- No Doc section.
+- The Doc section is the Test evidence section from step 5, written on the final head, before this release.
 - Short summary: what was built, and the PR link.
 - Flags: `--stage review --goat-status ready --pr <first PR url>`. For a stack, that is the bottom PR.
 - The `Where:` line of the handoff must give the branch (every branch of a stack, bottom to top), the worktree path, every PR, and the test commands.

@@ -1,0 +1,63 @@
+# G.O.A.T. report job (T10, T11): the PRIVILEGED half. Copy to .github/workflows/goat-pr-report.yml in the target repo.
+# It runs after the test job, from the DEFAULT branch, and never checks out or runs pull request code. It reads the
+# structured result as data, decides the verdict, and posts the one commit status "goat/tests" for the head commit.
+# Require "goat/tests" in branch protection, and in autopilot.requiredChecks when the repo uses autopilot.
+name: G.O.A.T. report
+
+on:
+  workflow_run:
+    workflows: ["G.O.A.T. tests"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+
+# One verdict per revision: a re-run for the same commit replaces the one before it.
+concurrency:
+  group: goat-report-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      # F16: the verdict counts the artifact only when the test run itself succeeded.
+      RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      # The default branch, never the pull request: this code is trusted, the pull request's is not.
+      - name: Check out the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # A missing artifact is not an error here: the report then says there is no structured result.
+      - name: Download the structured result
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: goat-tests-result
+          path: result
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Decide the verdict
+        id: verdict
+        run: |
+          python3 .github/goat/verdict.py report --head "$HEAD_SHA" --file result/result.json \
+            --run-conclusion "$RUN_CONCLUSION" --github-output "$GITHUB_OUTPUT"
+
+      - name: Post the commit status
+        env:
+          STATE: ${{ steps.verdict.outputs.state }}
+          DESCRIPTION: ${{ steps.verdict.outputs.description }}
+        run: |
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f state="$STATE" -f context=goat/tests \
+            -f description="$DESCRIPTION"
