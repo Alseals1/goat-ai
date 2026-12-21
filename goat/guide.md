@@ -70,6 +70,7 @@ Every command has `--help` with an example.
 | `guide` | Prints this guide |
 | `protocol [--sections N,N]` | Prints the agent protocol, or only the numbered sections your skill names |
 | `version` | Prints the version and commit |
+| `release-check --repo owner/name --pr N --reviewer LOGIN --check NAME [--json]` | Owner's read-only audit of CI, independent approval and classic branch protection. Repeat --check and --reviewer as needed; never merges or grants permission. |
 | `status` | Says whether the coordinator is running and lists the agents it started |
 | `team [--role R] [--json]` | Shows the team: each agent's first name and voice, and the owner |
 | `health [--json] [--notify]` | Says whether the coordinator is running, stale (asleep), died, or was stopped on purpose |

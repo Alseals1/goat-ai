@@ -24,7 +24,7 @@ import sys
 
 from goat import board as fb
 from goat import autopilot, chat, coordinator, doctor, exit_codes, health, retro_facts, retro_proposals, retros, setup, suggestions, team, views, views_json
-from goat import events, improvements, learning, operations, tui_model, tui_sources
+from goat import events, improvements, learning, operations, release_readiness, tui_model, tui_sources
 from goat.actions import POST_KINDS, Goat, GoatError, refuse_ready_when_headless, utc_now
 from goat.cleanup import clean_up
 from goat.config import REPO_ROOT, ConfigError, load_board, load_shared, main_checkout, project_env
@@ -551,6 +551,20 @@ def command_backlog(args):
         print("- none")
 
 
+def command_release_check(args):
+    """Audit a PR against the owner's release policy. No writes, no model calls."""
+    try:
+        result = release_readiness.audit(GitHubClient(args.repo), args.pr, args.reviewer, args.check)
+    except ValueError as error:
+        print("goat.py release-check: {}".format(error), file=sys.stderr)
+        return exit_codes.GENERAL
+    if args.json:
+        print_json(result)
+    else:
+        print("\n".join(release_readiness.text_lines(result)))
+    return 0 if result["status"] == "checks_passed" else exit_codes.GENERAL
+
+
 def command_learning(args):
     """Report recurring Codex review themes from the local database."""
     try:
@@ -804,6 +818,15 @@ def build_parser():
     tui_command.add_argument("--width", type=positive_int, default=100, help="line width for --once (default 100)")
     tui_command.add_argument("--refresh", type=positive_int, default=tui_model.REFRESH_SECONDS,
                              help="seconds between reads (default {})".format(tui_model.REFRESH_SECONDS))
+
+    readiness = add("release-check", command_release_check, "read-only owner release audit; never merges",
+                    GOAT + " release-check --repo me/app --pr 42 --reviewer trusted-reviewer --check 'Tests' --json",
+                    item=False)
+    readiness.add_argument("--repo", required=True, help="owner/repository")
+    readiness.add_argument("--pr", required=True, type=positive_int, help="pull request number")
+    readiness.add_argument("--reviewer", required=True, action="append", help="trusted reviewer login (repeatable)")
+    readiness.add_argument("--check", required=True, action="append", help="exact required CI check name (repeatable)")
+    readiness.add_argument("--json", action="store_true", help=json_help)
 
     learning_command = add("learning", command_learning, "read-only recommendations from Codex review history",
                            GOAT + " learning --json", item=False)

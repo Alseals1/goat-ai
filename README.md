@@ -2,7 +2,7 @@
 
 A software factory where AI agents and people work together on a project's GitHub Issues, taking tasks to pull requests that are ready for human review.
 
-G.O.A.T. stands for **Greatness. Ownership. Ambition. Technology.** It is four Claude Code agent skills (intake, plan, implement, review), a CLI (`goat.py`) that does every issue read and write, and a coordinator that starts the agents. Tasks live in GitHub Issues: labels hold the stage and the state, assignees are owners, milestones group releases, and comments are the thread. The design is in [docs/design.md](docs/design.md).
+G.O.A.T. stands for **Greatness. Ownership. Ambition. Technology.** It is four Claude Code agent skills (intake, plan, implement, review), a CLI (`goat.py`) that does every issue read and write, and a coordinator that starts the agents. Tasks live in GitHub Issues: labels hold the stage and the state, assignees are owners, milestones group releases, and comments are the thread. The design is in [docs/design.md](docs/design.md). See the [operator runbook](docs/operator-runbook.md) for architecture and daily operation.
 
 This repo is the **factory**. The app it builds lives in a **separate repo** (see [Set up a project repo](#set-up-a-project-repo)). The factory is not tied to one app: any repo can be a project.
 
@@ -663,6 +663,19 @@ The rules come in two layers, and they do different jobs.
 - **Hosted (GitHub).** The repo itself decides what can merge, through branch protection and required status checks. Require the `goat/tests` status (the hosted test verdict, [docs/pr-workflow.md](docs/pr-workflow.md)) and your CI checks, and protect `.github/workflows` and `.github/goat` with CODEOWNERS. Without these, a merge is only as safe as the local coordinator.
 
 The autopilot never merges into `main` or `master`, whatever the hosted settings. The hosted test status runs on the pull request's head commit, not on the result of merging it into the base (see [docs/pr-workflow.md](docs/pr-workflow.md#what-the-status-does-not-test-f18)).
+
+### Release-readiness check before a human merge
+
+```sh
+python3 ~/.goat-ai/goat.py release-check --repo owner/name --pr 42 \
+  --reviewer independent-reviewer --check 'Tests (Python 3.10)' --check 'Tests (Python 3.14)'
+```
+
+Use the target repository's actual check names and the login of an independently designated reviewer.
+The read-only command holds for stale or absent exact-head/base approvals, missing or non-successful
+CI, drafts, conflicts and unverified classic branch protection. `--json` emits a versioned report.
+This does not configure or replace hosted protection, submit a review, prove reviewer independence,
+or merge. See the [installation guide and live acceptance checklist](docs/pr-workflow.md#owner-release-readiness-audit).
 
 ## Rollback and troubleshooting
 
