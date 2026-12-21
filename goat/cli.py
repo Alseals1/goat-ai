@@ -631,16 +631,21 @@ def command_scorecards(args):
             print_json(report)
         else:
             print("GOAT AI | Agent scorecards")
+            def display(value):
+                return "unknown" if value is None else value
             for agent in report["agents"]:
                 print("{role} / {provider} / {model}: {runs} runs, {finished} finished, outcomes {outcomes}".format(**agent))
                 print("  Input tokens: {} | output tokens: {} | reported USD: {} | unpriced runs: {}".format(
-                    agent["input_tokens"]["known"], agent["output_tokens"]["known"], agent["reported_usd"], agent["unpriced_runs"]))
-                print("  Median runtime: {} s | attributable first-pass rate: {}% ({} issues)".format(
-                    agent["median_seconds"], agent["first_pass_rate"], agent["first_pass_sample"]))
+                    display(agent["input_tokens"]["known"]), display(agent["output_tokens"]["known"]),
+                    display(agent["reported_usd"]), agent["unpriced_runs"]))
+                rate = agent["first_pass_rate"]
+                print("  Median runtime (seconds): {} | attributable first-pass rate: {} ({} issues)".format(
+                    display(agent["median_seconds"]), "unknown" if rate is None else "{:.1f}%".format(rate),
+                    agent["first_pass_sample"]))
             if not report["agents"]:
                 print("No model runs recorded in this window.")
             print("  Pipeline: {} issues merged in window; estimated accounted USD per priced merged issue: {} ({} issues)".format(
-                report["pipeline"]["merged_in_window"], report["pipeline"]["accounted_usd_per_priced_merged_issue"],
+                report["pipeline"]["merged_in_window"], display(report["pipeline"]["accounted_usd_per_priced_merged_issue"]),
                 report["pipeline"]["priced_merged_issues"]))
             print(report["note"])
     except (ValueError, sqlite3.Error) as error:
