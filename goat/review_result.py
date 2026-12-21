@@ -76,7 +76,7 @@ RESULT_SCHEMA = {
 }
 
 Expected = namedtuple("Expected", "repo pr head_sha base")
-Judgement = namedtuple("Judgement", "action reason findings")
+Judgement = namedtuple("Judgement", "action reason findings usage", defaults=[None])
 Review = namedtuple("Review", "repo pr head_sha base verdict findings")
 
 
@@ -247,7 +247,7 @@ def run_review(expected, material, supplied_tests, excepted_ids=(), timeout=REVI
             output_schema=json.dumps(RESULT_SCHEMA))
     except providers.ProviderError as error:
         return Judgement("hold", "The review could not start: {}".format(error), [])
-    return judge(outcome, expected, supplied_tests, excepted_ids)
+    return judge(outcome, expected, supplied_tests, excepted_ids)._replace(usage=outcome.usage)
 
 
 def section_text(item, title):

@@ -224,11 +224,48 @@ It never merges and never approves a gate.
 
 ## Event log and metrics
 
-The coordinator is the only writer of `~/.goat-ai/events.sqlite3` (`goat/events.py`). Each row is a decision with a deduplication key (repository, issue, time, role, decision, head SHA, reason), so a retried write is stored once. Fields are fixed: no prompt, agent output or credential is stored, and reasons are short, redacted and single-line. A failed write is logged and never stops a turn.
+The coordinator writes the telemetry tables in `~/.goat-ai/events.sqlite3` (`goat/events.py`); owner improvement commands write a separate decision table. Each event row is a decision with a deduplication key (repository, issue, time, role, decision, head SHA, reason), so a retried write is stored once. Fields are fixed: no prompt, agent output or credential is stored, and reasons are short, redacted and single-line. A failed write is logged and never stops a turn.
 
 Recorded: `start`, `finished` (exit code and duration), `stalled`, `merged` (autopilot), Codex `pass`, `return` and `hold`, `re-review`, and `re-review-refused`.
 
 Not recorded: Claude review outcomes, label changes made by agents through their skills, human approvals, and any cost or token count. Analytics (`goat/analytics.py`) is a pure, read-only module over those rows. Its first-pass rate is Codex-only and per issue stack: it uses the issue-level "pass" or "return" written at the stack handoff (no review SHA), not the per-PR "pr-*" rows, which keep the review durations. A stack whose first part passes and whose second part returns is not a first pass. The rate is labeled that way everywhere it appears. Cycle time runs from an issue's first recorded event to its merge. Cost is reported as unknown.
+
+
+### Learning observations
+
+The coordinator extends the same SQLite file with an additive `review_observations` table. It records one substantive
+Codex review per repository/issue/PR/head/base, only after the current head and base have been re-read. Repeated runs
+on an unchanged revision do not inflate the sample. A hold without findings (such as a timeout) is not an observation.
+The base branch is hashed. Finding summaries are classified in memory into a bounded set of coarse, possibly
+overlapping themes and priorities; the raw summaries, evidence and paths are not retained in this table. Observation
+write failures are logged without changing any review or merge decision.
+
+`goat.py learning` opens the existing database read-only, filters a UTC lookback window and optional repository, and
+counts distinct repository/issue pairs per theme. It offers a static advisory recommendation only for known themes
+affecting at least two issues. A missing database or old schema is reported explicitly; corrupt data is an error.
+No historic finding text is reconstructed, no new review is launched, and no instructions, GitHub objects, or model
+parameters are modified. Keyword classification is approximate; these results are candidates for human validation
+alongside the existing retrospective process. The JSON report is versioned for future dashboard use.
+
+
+### Improvement decisions, routing and accounting
+
+`improvement_decisions` stores owner decisions on current recurring themes, a frozen baseline of distinct issues and
+implementation attestations. `goat.py improvements` measures fresh issue recurrence in the equivalent post-change
+window. The normal review/merge process authorizes any version-controlled implementation. No automatic instruction
+mutation occurs. Headless decision writes fail before accessing the ledger.
+
+`model_runs` records each coordinator-managed call before admission and completes it once. Budget admission is a
+SQLite transaction so concurrent calls cannot both allocate the same allowance. Claude's existing JSON output
+provides numeric usage and a reported estimate when present. Codex's JSONL completed-turn usage is parsed without
+storing the stream. Unreported costs retain configured admission reserves. An enabled budget fails closed on ledger
+write failure; no-budget installations retain prior launch behavior. Actual spend, subscription billing, untracked
+manual sessions and in-flight overruns are outside the local controller's reach. See README for config and examples.
+
+Adaptive routing is opt-in and only promotes cheaper implementation routes to Opus after a return or a poor
+attributable first-pass record. It uses at least five observed issues, excludes ambiguous outcomes and never changes
+the review provider. The coordinator applies the same provider and accounting rules to immediate follow-ups as it
+does to full turns. Scorecards and budget status are read-only versioned JSON views for future clients.
 
 ## Limits
 

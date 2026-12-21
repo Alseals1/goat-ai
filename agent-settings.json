@@ -14,6 +14,8 @@
       "Bash(npx playwright *)"
     ],
     "deny": [
+      "Bash(python3 */goat.py improvements*)",
+      "Bash(python3 goat.py improvements*)",
       "Bash(python3 */goat.py run*)",
       "Bash(python3 */goat.py stop*)",
       "Bash(python3 goat.py run*)",

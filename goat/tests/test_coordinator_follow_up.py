@@ -82,6 +82,15 @@ class FollowUpTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("Started: /goat-review #11") for line in self.logs), self.logs)
         self.assertFalse(self.result)
 
+    def test_codex_review_provider_never_starts_claude_in_follow_up(self):
+        self.read_item.return_value = (item("review", "ready", "review"), ME, {})
+        config = {"repos": {}, "coordinator": {"maxAgents": 3, "maxAgentsPerRepo": None, "maxAgentsByRole": {}},
+                  "review": {"provider": "codex"}}
+        state = {"runs": [], "attempts": {}}
+        coordinator.follow_up(config, state, finished_run(), False)
+        self.assertEqual(self.popen_calls, [])
+        self.assertEqual(state["runs"], [])
+
     def test_approved_plan_starts_implement(self):
         self.follow_up(item("plan", "approved", "plan"))
         self.assertEqual(self.popen_calls[0][0][:3], ["claude", "-p", "/goat-implement 11"])
