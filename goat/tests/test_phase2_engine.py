@@ -178,6 +178,10 @@ class EngineTests(unittest.TestCase):
         self.observe(2)
         self.observe(3, finding=False)
         ident = improvements.decide("testing", repo="me/app", now=NOW, environ={})
+        proposal = improvements.proposal_markdown(ident, now=NOW)
+        self.assertIn("https://github.com/me/app/issues/1", proposal)
+        self.assertIn("independent review and CI", proposal)
+        self.assertIn("\n## Acceptance criteria", proposal)
         with self.assertRaises(ValueError):
             improvements.decide("testing", repo="me/app", now=NOW, environ={})
         with self.assertRaises(ValueError):

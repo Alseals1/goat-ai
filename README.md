@@ -597,6 +597,8 @@ The existing SQLite event store also holds model runs and owner-approved improve
 python3 ~/.goat-ai/goat.py learning --days 7
 python3 ~/.goat-ai/goat.py improvements --approve testing --repo owner/name
 python3 ~/.goat-ai/goat.py improvements --json
+# In the factory checkout, export the approved proposal to hand to an implementation agent:
+python3 ~/.goat-ai/goat.py improvements --proposal <id>
 # Once the approved change has independently passed review and shipped:
 python3 ~/.goat-ai/goat.py improvements --implemented <id> <full-commit-sha>
 python3 ~/.goat-ai/goat.py scorecards --days 30 --json

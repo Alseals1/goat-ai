@@ -572,6 +572,8 @@ def command_improvements(args):
             identifier = improvements.decide(args.approve or args.reject, repo=args.repo, days=args.days,
                                               approve=bool(args.approve))
             print("Recorded decision {}. No instructions or GitHub objects changed.".format(identifier))
+        elif args.proposal:
+            print(improvements.proposal_markdown(args.proposal), end="")
         elif args.implemented:
             improvements.implemented(*args.implemented)
             print("Recorded owner-attested implementation. GitHub commit was not independently verified.")
@@ -810,6 +812,7 @@ def build_parser():
     decision = improvements_command.add_mutually_exclusive_group()
     decision.add_argument("--approve", choices=learning.THEMES, help="approve a current recurring theme")
     decision.add_argument("--reject", choices=learning.THEMES, help="reject a current recurring theme")
+    decision.add_argument("--proposal", metavar="ID", help="export an approved improvement as a Markdown backlog task")
     decision.add_argument("--implemented", nargs=2, metavar=("ID", "COMMIT"), help="attest reviewed implementation")
     improvements_command.add_argument("--repo", help="learning scope for an approval or rejection")
     improvements_command.add_argument("--days", type=positive_int, default=30, help="baseline lookback days")

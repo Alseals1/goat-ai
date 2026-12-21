@@ -104,3 +104,29 @@ def report(path=None, now=None):
                              "rate_percent": affected / total * 100 if total else None,
                              "note": "New issues only; observational comparison, not proof of causality."}
     return {"version": 1, "improvements": decisions}
+
+
+def proposal_markdown(identifier, path=None, now=None):
+    """Export a reviewed-scope backlog task for an approved owner decision."""
+    decision = next((d for d in report(path, now)["improvements"] if d["id"] == identifier), None)
+    if not decision or decision["status"] != "approved":
+        raise ValueError("no approved, unimplemented recommendation with that id")
+    baseline = decision["baseline"]
+    lines = [
+        "# Improvement proposal " + decision["id"], "", "## Evidence", "",
+        "- Theme: " + decision["theme"],
+        "- Scope: " + (decision["repo"] or "all repositories"),
+        "- Baseline: {affected}/{reviewed_issues} observed issues in the recorded window.".format(**baseline),
+        "- Source review issues:",
+    ]
+    lines += ["  - https://github.com/{repo}/issues/{issue}".format(**source) for source in baseline["sources"]]
+    lines += ["", "## Proposed change", "", decision["recommendation"], "",
+              "## Acceptance criteria", "",
+              "- Inspect the original reviews and confirm the recurring problem before changing instructions.",
+              "- Propose a focused, version-controlled change with regression tests or reproducible validation.",
+              "- Follow normal independent review and CI; preserve all existing merge and approval rules.",
+              "- After the reviewed change ships, the owner records its commit with "
+              "`goat.py improvements --implemented {} <full-commit-sha>`.".format(identifier),
+              "- Compare the next equal observation window and record whether recurrence fell.", "",
+              "The theme is a keyword-based signal; the evidence may justify rejecting the proposed change."]
+    return "\n".join(lines) + "\n"
