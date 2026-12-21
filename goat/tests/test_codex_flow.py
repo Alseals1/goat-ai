@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from goat import autopilot, board as fb, coordinator, learning, review_result
+from goat import autopilot, board as fb, coordinator, learning, operations, review_result
 from goat.board import GoatItem
 from goat.tests.fakes import UPDATED, FakeClient, raw_item
 from goat.tests.test_autopilot import NOW, SHARED, items_of, pr, status
@@ -65,6 +65,7 @@ if {mode!r} == "return":
     doc["findings"] = [{{"id": "F1", "priority": "P1", "file": "goat/x.py", "line": 4,
                          "summary": "Wrong.", "evidence": "Line 4."}}]
 open(answer, "w").write(json.dumps(doc))
+print(json.dumps({{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2,"cached_input_tokens":3}}}}))
 """.format(mode=mode)
         path = os.path.join(self.dir, "codex-" + mode)
         with open(path, "w") as f:
@@ -147,6 +148,10 @@ class RejectionAndRenewedApproval(Flow):
         self.assertEqual(client.merged, [(12, "squash")])
         self.assertEqual(client.merged_heads[12], H2)
         self.assertEqual(learning.report()["reviewed_revisions"], 2)
+        rows = operations.read_runs()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(sum(r["input_tokens"] for r in rows), 20)
+        self.assertTrue(all(r["reported"] is None for r in rows))
 
     def test_a_failing_test_in_the_evidence_returns_even_when_codex_passes(self):
         client = self.make(comments=[evidence("- `python3 -m unittest`: fail"), spec()])
@@ -175,6 +180,18 @@ class StaleAndMissing(Flow):
         self.assertIn("goat:merge-review", self.labels(client))
         self.merge_turn(client)
         self.assertEqual(client.merged_heads[12], H2)
+
+    def test_budget_holds_codex_without_running_or_writing(self):
+        client = self.make()
+        item = GoatItem.from_github(client.get_item(5))
+        config = {"budgets": {"dailyUsd": 0, "reservationUsd": {"codex": 1, "claude": 1}}}
+        before = len(client.writes)
+        with mock.patch.object(review_result, "run_review") as run:
+            result = coordinator.codex_review_item(client, item, ME, {}, self.state, config=config)
+        run.assert_not_called()
+        self.assertIn("budget", result)
+        self.assertEqual(before, len(client.writes))
+        self.assertEqual(operations.read_runs(), [])
 
     def test_a_missing_result_never_reaches_the_merge(self):
         client = self.make()

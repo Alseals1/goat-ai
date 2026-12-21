@@ -53,7 +53,7 @@ import time
 from datetime import datetime, timezone
 
 from goat import discord as discord_client
-from goat import autopilot, events, health, inbox, learning, messenger, pause, providers, review_result, team, worktrees
+from goat import autopilot, events, health, inbox, learning, messenger, operations, pause, providers, review_result, team, worktrees
 from goat.board import ANSWER_QUESTION, DONE, DONE_STATUS, READY, STAGES, STALLED, GoatItem, label_changes, same_label
 from goat.board import MERGE_REVIEW as fb_MERGE_REVIEW, PLAN_REVIEW as fb_PLAN_REVIEW, STAGING as fb_STAGING, \
     TIER_REVIEW as fb_TIER_REVIEW
@@ -146,7 +146,9 @@ def fill_coordinator_defaults(config):
     # The review provider (goat/providers.py): Claude unless the config names another. An unknown name stops here.
     try:
         providers.review_provider(config)
-    except providers.ProviderError as error:
+        operations.settings(config)
+        operations.routing_settings(config)
+    except (providers.ProviderError, ValueError) as error:
         sys.exit("{}: {}".format(CONFIG_FILE, error))
     try:
         config["autopilot"] = autopilot.settings(config)
@@ -248,6 +250,7 @@ def prune_finished(state, announce=None):
         log("Finished: {} {} (exit {}). Log: {}".format(run["role"], run.get("label", run["item"]), exit_code, run["log"]))
         record_issue_event(run.get("repo"), run.get("item"), "finished", "{} agent exited with code {}.".format(
             run["role"], exit_code), role=run["role"], duration_seconds=run_seconds(run, datetime.now(timezone.utc)))
+        finish_usage(run.get("usageId"), str(exit_code), operations.claude_usage(run["log"]) if run.get("usageId") else None)
         finished.append(run)
         if announce is not None:
             announce(run, exit_code)
@@ -667,7 +670,7 @@ def start_agent(launch, worktree):
     """Starts one agent in the background, in `worktree` (the item's worktree, or the main checkout for a
     retro), and returns its run record."""
     os.makedirs(LOG_DIR, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     # The item is a file name part: an issue number, or a name like "pm-owner__repo". Anything else is replaced, so a
     # "/" can never point into a missing folder.
     safe_item = re.sub(r"[^A-Za-z0-9_.-]", "_", str(launch["item"]))
@@ -774,6 +777,13 @@ def record_review_decision(item, expected, judgement, seconds, path=None):
     """One Codex review decision (pass, return or hold) for one PR, with the time the model run took."""
     record_event(item.board_id, item.id, "pr-" + judgement.action, judgement.reason, role="review", provider="codex",
                  duration_seconds=seconds, review_sha=expected.head_sha, path=path)
+
+
+def finish_usage(run_id, outcome, usage=None):
+    try:
+        operations.finish(run_id, outcome, usage)
+    except (OSError, sqlite3.Error) as error:
+        log("Could not finish model usage record: {}".format(error))
 
 
 def record_review_observation(item, expected, judgement, path=None):
@@ -1033,7 +1043,7 @@ def codex_moved(client, reads):
     return None
 
 
-def codex_review_item(client, item, user_id, shared, state, budget=None):
+def codex_review_item(client, item, user_id, shared, state, budget=None, config=None):
     """Advances the Codex review of one Review-stage issue, by ONE PR per turn, then acts on it.
 
     A turn reviews the first PR of the stack that has no pass cached for its current head and base. A pass is cached
@@ -1082,9 +1092,16 @@ def codex_review_item(client, item, user_id, shared, state, budget=None):
         if budget is not None:
             if budget["left"] <= 0:
                 return "Codex review of #{} waits for the next turn: one Codex review runs per turn.".format(item.id)
+        usage_id, hold_reason = operations.reserve(config or {}, expected.repo, item.id, "review", "codex", "cli-default")
+        if hold_reason:
+            return "Codex review of #{} waits: {}.".format(item.id, hold_reason)
+        if usage_id is None:
+            log("Usage ledger unavailable; proceeding without accounting (no budget enabled).")
+        if budget is not None:
             budget["left"] -= 1
         started = time.monotonic()
         judgement = review_result.run_review(expected, material, supplied, excepted)
+        finish_usage(usage_id, judgement.action, judgement.usage)
         record_review_decision(item, expected, judgement, time.monotonic() - started)
         moved = codex_moved(client, [read])
         if moved is not None:
@@ -1140,7 +1157,7 @@ def codex_reviews(config, candidates, user_id, boards, dry_run, state):
         if client is None:
             continue
         try:
-            log(codex_review_item(client, item, user_id, shared, state, budget))
+            log(codex_review_item(client, item, user_id, shared, state, budget, config=config))
         except GitHubError as error:
             log("Codex review of #{} waits: {}".format(item.id, error))
 
@@ -1176,7 +1193,7 @@ def slot_counts(config, state):
     return free_slots, running_per_repo, running_per_role
 
 
-def start_launches(launches, envs, state, dry_run, announce=None):
+def start_launches(launches, envs, state, dry_run, announce=None, config=None):
     """Prepares each launch's worktree and starts its agent. Adds the runs and attempts to the state.
     announce(run), when given, tells Discord that the agent started.
 
@@ -1185,6 +1202,8 @@ def start_launches(launches, envs, state, dry_run, announce=None):
     """
     fetch_errors = {}
     for launch in launches:
+        launch = dict(launch)
+        launch["model"] = operations.route(config or {}, launch, launch.get("size"))
         # Retros and the project manager read and write through goat.py only. QA has its own worktree.
         needs_worktree = launch["role"] not in (RETRO_ROLE, AGGREGATE_ROLE) + autopilot.ROLES
         if dry_run:
@@ -1208,7 +1227,21 @@ def start_launches(launches, envs, state, dry_run, announce=None):
             log("Not starting {}: {}".format(launch["label"], error))
             continue
         description = "/goat-{} {} on {} in {}".format(launch["role"], launch["label"], launch["model"], path)
-        run = start_agent(launch, path)
+        usage_id, hold_reason = operations.reserve(config or {}, launch.get("repo"), launch["item"],
+                                                   launch["role"], "claude", launch["model"])
+        if hold_reason:
+            log("Not starting {}: {}".format(launch["label"], hold_reason))
+            continue
+        if usage_id is None:
+            log("Usage ledger unavailable; proceeding without accounting (no budget enabled).")
+        try:
+            run = start_agent(launch, path)
+        except OSError as error:
+            finish_usage(usage_id, "launch-error")
+            log("Not starting {}: {}".format(launch["label"], error))
+            continue
+        if usage_id:
+            run["usageId"] = usage_id
         state["runs"].append(run)
         record_issue_event(run.get("repo"), run.get("item"), "start", "{} agent started.".format(run["role"]),
                            role=run["role"])
@@ -1598,8 +1631,17 @@ def tick(config, state, dry_run):
         log("{} retro(s) wait for a free slot.".format(retros_waiting))
     if not launches:
         log("Nothing to start. {} agent(s) running.".format(len(state["runs"])))
+    details = {(path, item.id): item for path, item in candidates + retro_items}
+    board_repos = {board[0]: (board[3] or {}).get("repo") for board in boards}
+    for launch in launches:
+        item = details.get((launch["repoPath"], launch["item"]))
+        if item:
+            launch["size"] = item.size
+            launch["repo"] = item.board_id or launch.get("repo") or board_repos.get(launch["repoPath"])
+        else:
+            launch["repo"] = launch.get("repo") or board_repos.get(launch["repoPath"])
     envs = {board[0]: board[1] for board in boards}
-    start_launches(launches, envs, state, dry_run, activity_announcers(config, webhook)[0])
+    start_launches(launches, envs, state, dry_run, activity_announcers(config, webhook)[0], config=config)
     slot_skipped = any(is_slot_limit(reason) for _, reason in skipped)
     return TickResult(slot_skipped=slot_skipped, github_failed=github_failed)
 
@@ -1635,9 +1677,13 @@ def follow_up(config, state, run, dry_run):
     )
     for item_label, reason in skipped:
         log("Not starting {}: {}".format(item_label, reason))
+    launches = hold_review_launches(launches, config)
+    for launch in launches:
+        launch["size"] = item.size
+        launch["repo"] = item.board_id
     mark_autopilot(config, launches)
     webhook = None if dry_run else discord_webhook(config)
-    start_launches(launches, {repo_path: env}, state, dry_run, activity_announcers(config, webhook)[0])
+    start_launches(launches, {repo_path: env}, state, dry_run, activity_announcers(config, webhook)[0], config=config)
     return any(is_slot_limit(reason) for _, reason in skipped)
 
 

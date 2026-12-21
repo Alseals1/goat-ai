@@ -24,7 +24,7 @@ import sys
 
 from goat import board as fb
 from goat import autopilot, chat, coordinator, doctor, exit_codes, health, retro_facts, retro_proposals, retros, setup, suggestions, team, views, views_json
-from goat import learning, tui_model, tui_sources
+from goat import events, improvements, learning, operations, tui_model, tui_sources
 from goat.actions import POST_KINDS, Goat, GoatError, refuse_ready_when_headless, utc_now
 from goat.cleanup import clean_up
 from goat.config import REPO_ROOT, ConfigError, load_board, load_shared, main_checkout, project_env
@@ -565,6 +565,87 @@ def command_learning(args):
             print(line)
 
 
+def command_improvements(args):
+    """Human decisions and observable outcomes of reviewed improvement proposals."""
+    try:
+        if args.approve or args.reject:
+            identifier = improvements.decide(args.approve or args.reject, repo=args.repo, days=args.days,
+                                              approve=bool(args.approve))
+            print("Recorded decision {}. No instructions or GitHub objects changed.".format(identifier))
+        elif args.implemented:
+            improvements.implemented(*args.implemented)
+            print("Recorded owner-attested implementation. GitHub commit was not independently verified.")
+        else:
+            report = improvements.report()
+            if args.json:
+                print_json(report)
+            else:
+                for item in report["improvements"]:
+                    print("{}  {}  {}  {}".format(item["id"], item["status"], item["repo"] or "all repos", item["theme"]))
+                    print("  " + item["recommendation"])
+                    print("  Before: {affected}/{reviewed_issues} issues".format(**item["baseline"]))
+                    if item["after"]:
+                        print("  After: {affected}/{reviewed_issues} new issues (window complete: {window_complete})".format(**item["after"]))
+                if not report["improvements"]:
+                    print("No improvement decisions recorded.")
+    except (ValueError, sqlite3.Error) as error:
+        print("goat.py improvements: {}".format(error), file=sys.stderr)
+        return exit_codes.GENERAL
+
+
+def command_budgets(args):
+    """Read the owner's current admission budget and model usage."""
+    try:
+        config = {}
+        if os.path.exists(coordinator.CONFIG_FILE):
+            with open(coordinator.CONFIG_FILE, encoding="utf-8") as f:
+                config = json.load(f)
+        result = operations.budget_status(config, operations.read_runs())
+        if args.json:
+            print_json(result)
+        else:
+            print("GOAT AI | Budget admission limits (UTC) — " + ("enabled" if result["enabled"] else "disabled"))
+            for label, row in [("Daily", result["daily"]), ("Monthly", result["monthly"]),
+                               *result["repositories"].items()]:
+                print("{}: accounted USD {}, limit {}, remaining {}, unaccounted runs {}".format(
+                    label, row["accounted_usd"], row["limit_usd"], row["remaining_usd"], row["unaccounted_runs"]))
+            print(result["note"])
+    except (ValueError, sqlite3.Error) as error:
+        print("goat.py budgets: {}".format(error), file=sys.stderr)
+        return exit_codes.GENERAL
+
+
+def command_scorecards(args):
+    """Read-only usage and outcome metrics grouped by role, provider and model."""
+    try:
+        if args.days > 36500:
+            raise ValueError("days must be between 1 and 36500")
+        history = events.read_only_all()
+        decisions = [e for e in history if e["role"] == "review" and e["review_sha"] is None
+                     and e["decision"] in ("pass", "return")]
+        report = operations.scorecards(operations.read_runs(), repo=args.repo, days=args.days,
+                                       decisions=decisions, history=history)
+        if args.json:
+            print_json(report)
+        else:
+            print("GOAT AI | Agent scorecards")
+            for agent in report["agents"]:
+                print("{role} / {provider} / {model}: {runs} runs, {finished} finished, outcomes {outcomes}".format(**agent))
+                print("  Input tokens: {} | output tokens: {} | reported USD: {} | unpriced runs: {}".format(
+                    agent["input_tokens"]["known"], agent["output_tokens"]["known"], agent["reported_usd"], agent["unpriced_runs"]))
+                print("  Median runtime: {} s | attributable first-pass rate: {}% ({} issues)".format(
+                    agent["median_seconds"], agent["first_pass_rate"], agent["first_pass_sample"]))
+            if not report["agents"]:
+                print("No model runs recorded in this window.")
+            print("  Pipeline: {} issues merged in window; estimated accounted USD per priced merged issue: {} ({} issues)".format(
+                report["pipeline"]["merged_in_window"], report["pipeline"]["accounted_usd_per_priced_merged_issue"],
+                report["pipeline"]["priced_merged_issues"]))
+            print(report["note"])
+    except (ValueError, sqlite3.Error) as error:
+        print("goat.py scorecards: {}".format(error), file=sys.stderr)
+        return exit_codes.GENERAL
+
+
 def command_tui(args):
     """The terminal command center (T14-T15). --once prints the same view as text, and --demo shows labeled fixtures."""
     load = tui_sources.demo_snapshot if args.demo else tui_sources.live_snapshot
@@ -723,6 +804,23 @@ def build_parser():
     learning_command.add_argument("--days", type=positive_int, default=learning.DEFAULT_DAYS,
                                   help="look back 1 to 36500 days (default 30)")
     learning_command.add_argument("--json", action="store_true", help=json_help)
+
+    improvements_command = add("improvements", command_improvements, "record and measure owner-approved learning improvements",
+                               GOAT + " improvements --json", item=False)
+    decision = improvements_command.add_mutually_exclusive_group()
+    decision.add_argument("--approve", choices=learning.THEMES, help="approve a current recurring theme")
+    decision.add_argument("--reject", choices=learning.THEMES, help="reject a current recurring theme")
+    decision.add_argument("--implemented", nargs=2, metavar=("ID", "COMMIT"), help="attest reviewed implementation")
+    improvements_command.add_argument("--repo", help="learning scope for an approval or rejection")
+    improvements_command.add_argument("--days", type=positive_int, default=30, help="baseline lookback days")
+    improvements_command.add_argument("--json", action="store_true", help=json_help)
+    add("budgets", command_budgets, "show local admission budget and accounted usage",
+        GOAT + " budgets --json", item=False).add_argument("--json", action="store_true", help=json_help)
+    scorecards_command = add("scorecards", command_scorecards, "read-only model usage and agent outcome report",
+                             GOAT + " scorecards --json", item=False)
+    scorecards_command.add_argument("--repo", help="filter by owner/repository")
+    scorecards_command.add_argument("--days", type=positive_int, default=30, help="lookback days")
+    scorecards_command.add_argument("--json", action="store_true", help=json_help)
 
     add("chat", command_chat, "resume the issue's agent session in this terminal, for a live discussion",
         GOAT + " chat 14").add_argument(

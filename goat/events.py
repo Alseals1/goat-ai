@@ -6,7 +6,9 @@ lost or deleted store changes no issue or PR. Each event has only these fields: 
 provider, duration, review head SHA, decision and a short reason. Raw prompts, agent output and credentials are never
 stored: the reason is cut to 200 characters and token-like strings are replaced before it is written.
 
-The review_observations table also retains bounded learning categories from current Codex reviews; see goat/learning.py.
+The review_observations table retains bounded learning categories from current Codex reviews. The model_runs table
+tracks operational accounting and the improvement_decisions table records owner decisions. See goat/learning.py,
+goat/operations.py and goat/improvements.py.
 No raw finding summary, path, diff or evidence is written to that table.
 
 Events are deduplicated: the same repository, issue, time, role, decision and review SHA is stored once, so a retried
@@ -67,6 +69,40 @@ CREATE TABLE IF NOT EXISTS review_observations (
     PRIMARY KEY (repo, issue, pr, head_sha, base_digest)
 );
 CREATE INDEX IF NOT EXISTS review_observations_at ON review_observations (at);
+
+CREATE TABLE IF NOT EXISTS model_runs (
+    id TEXT PRIMARY KEY,
+    repo TEXT NOT NULL,
+    issue INTEGER,
+    role TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    started TEXT NOT NULL,
+    finished TEXT,
+    outcome TEXT,
+    reserved INTEGER,
+    reported INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cached_tokens INTEGER,
+    cache_write_tokens INTEGER
+);
+CREATE INDEX IF NOT EXISTS model_runs_started ON model_runs(started);
+
+CREATE TABLE IF NOT EXISTS improvement_decisions (
+    id TEXT PRIMARY KEY,
+    theme TEXT NOT NULL,
+    repo TEXT,
+    recommendation TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    days INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    baseline TEXT NOT NULL,
+    implemented_at TEXT,
+    commit_sha TEXT
+);
+
+
 """
 
 

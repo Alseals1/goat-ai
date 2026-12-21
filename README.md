@@ -562,9 +562,9 @@ source issues. Categories are approximate and can overlap; inspect the original 
 holds without findings and moved revisions are excluded. Logs predating the new table cannot be reconstructed into
 findings, and Claude reviews are not covered. No data is collected by running the report.
 
-This is the first learning milestone. It complements `retro-proposals`; the owner can compare both sources when opening
-a backlog issue. It does not change instructions, start agents, contact GitHub, or train a model. Later milestones can
-measure the effect of an approved improvement and incorporate model usage and human feedback.
+This complements `retro-proposals`; the owner can compare both sources when opening a backlog issue. The report does
+not change instructions, start agents, contact GitHub, or train a model. Use the improvement decisions and scorecards
+below to record feedback and measure outcomes.
 
 ## Limits, retries and spend
 
@@ -585,7 +585,73 @@ measure the effect of an approved improvement and incorporate model usage and hu
 | PR with no checks in a repo with CI | held after 30 minutes | `goat/autopilot.py` |
 | Heartbeat | stale after 300 seconds without a report | `goat/health.py` |
 
-**Spend.** There is no monetary spend cap and no token budget. `maxStartsPerDay` caps autopilot starts, not spend, and nothing caps the length of an agent run. Cost is not recorded anywhere, and this documentation does not estimate it.
+**Spend.** In addition to the concurrency and retry limits, optional local admission budgets stop new Claude and Codex
+calls when the next reservation would exceed a configured daily, monthly, or repository daily allowance. Actual
+in-flight consumption may exceed that allowance. See the engine setup below.
+
+## Intelligence engine setup
+
+The existing SQLite event store also holds model runs and owner-approved improvements. No dashboard is needed.
+
+```sh
+python3 ~/.goat-ai/goat.py learning --days 7
+python3 ~/.goat-ai/goat.py improvements --approve testing --repo owner/name
+python3 ~/.goat-ai/goat.py improvements --json
+# Once the approved change has independently passed review and shipped:
+python3 ~/.goat-ai/goat.py improvements --implemented <id> <full-commit-sha>
+python3 ~/.goat-ai/goat.py scorecards --days 30 --json
+python3 ~/.goat-ai/goat.py budgets --json
+```
+
+An owner can approve or reject a recurring theme with evidence from at least two distinct issues. The decision is
+deduplicated by theme, repository scope and source issues. Approval records intent; it never edits a skill or opens a PR.
+Implement the proposal using the normal GitHub and independent-review workflow. The `--implemented` command records
+the owner's attestation of the reviewed commit (it does not check GitHub). The before/after report compares the same
+number of days, excludes baseline issues from the post-change sample and flags incomplete windows. Results are
+observational and can be confounded by issue complexity or changes in reviewers. Headless agents cannot record owner
+decisions.
+
+Optional sections in `~/.goat-ai/config.json` (merge into your existing config; amounts below are examples only):
+
+```json
+{
+  "routing": {
+    "adaptive": true,
+    "models": {"intake": "haiku", "retro": "sonnet"},
+    "implementationBySize": {"S": "sonnet", "M": "sonnet", "L": "opus", "XL": "opus"}
+  },
+  "budgets": {
+    "dailyUsd": 20,
+    "monthlyUsd": 200,
+    "repoDailyUsd": {"owner/name": 10},
+    "reservationUsd": {"claude": 1, "codex": 0.5}
+  }
+}
+```
+
+Without these sections, existing model selection and unlimited admissions are preserved. Model options are Claude
+aliases, and the existing review provider remains independent. With adaptive routing enabled, Implement escalates
+to Opus after a Codex return on that issue, or if fewer than 70% of the last up to ten attributable first-pass results
+for its selected cheaper model in that repository passed (at least five samples). Large and unclassified changes
+remain on Opus. Quality attribution requires exactly one recorded successful implementation before the first
+whole-stack Codex verdict. Ambiguous cases are excluded. No automatic model downgrade occurs.
+
+The coordinator atomically reserves a configured amount before every model launch, including follow-ups, PM, QA,
+retro and independent Codex review. It keeps the reservation when actual reported cost is missing; for older unpriced
+runs in a current budget window, it uses the current configured allowance for that provider. Windows use UTC and are
+based on launch time. The reported Claude USD estimate replaces its reservation when available. Codex records
+numeric token usage from completed JSONL turns (provider-native token semantics), but has no reported USD amount, so its reservation remains.
+If budgeting is enabled and the ledger is unavailable, new calls wait. A held launch does not count as a failed task
+attempt. Neither budgets nor the scorecards change GitHub merge rules. A crashed coordinator can leave conservative
+reservations until the window expires.
+
+The scorecards group actual recorded launches by role, provider and configured model (Codex uses `cli-default` when
+the CLI selects the model). They report run outcomes, median runtime, known input/output/cache tokens, reported cost
+and missing samples, and attributable first-pass rates. The pipeline view adds observed cycle time, implementation rounds and accounted
+usage per priced merged issue. It does not infer missing cost or tokens, and the reports cannot
+measure subscription billing, manual agent sessions, post-merge defects or all human interventions. The budget caps
+estimated admission only, not the maximum charge of an individual call. No automatic prices are assumed.
+The JSON reports are versioned for the future dashboard.
 
 ## Local and hosted enforcement
 
