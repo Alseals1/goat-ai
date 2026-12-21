@@ -53,7 +53,7 @@ import time
 from datetime import datetime, timezone
 
 from goat import discord as discord_client
-from goat import autopilot, events, health, inbox, messenger, pause, providers, review_result, team, worktrees
+from goat import autopilot, events, health, inbox, learning, messenger, pause, providers, review_result, team, worktrees
 from goat.board import ANSWER_QUESTION, DONE, DONE_STATUS, READY, STAGES, STALLED, GoatItem, label_changes, same_label
 from goat.board import MERGE_REVIEW as fb_MERGE_REVIEW, PLAN_REVIEW as fb_PLAN_REVIEW, STAGING as fb_STAGING, \
     TIER_REVIEW as fb_TIER_REVIEW
@@ -776,6 +776,15 @@ def record_review_decision(item, expected, judgement, seconds, path=None):
                  duration_seconds=seconds, review_sha=expected.head_sha, path=path)
 
 
+def record_review_observation(item, expected, judgement, path=None):
+    """Retain a small learning observation only after checking the reviewed revision is current."""
+    try:
+        with events.EventStore(path) as store:
+            learning.record(store, item.board_id, int(item.id), expected, judgement)
+    except (ValueError, sqlite3.Error, OSError) as error:
+        log("Could not record a learning observation for #{}: {}".format(item.id, error))
+
+
 # ---------- Re-review requests (T15) ----------
 
 REVIEW_REQUEST_DIR = "review-requests"
@@ -1081,6 +1090,7 @@ def codex_review_item(client, item, user_id, shared, state, budget=None):
         if moved is not None:
             return "Not acting on #{}: PR #{} moved during the review. The next turn reviews the new head.".format(
                 item.id, moved)
+        record_review_observation(item, expected, judgement)
         if judgement.action == "hold":
             state.get("codexReviews", {}).pop(codex_key(item.board_id, item.id), None)
             return codex_hold(client, item, "PR #{} at {}: {}".format(expected.pr, expected.head_sha[:12],

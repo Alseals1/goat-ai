@@ -131,6 +131,7 @@ Only goat-retro and goat-retro-aggregate use these. They read and write local fi
 | --- | --- |
 | `run` | Runs the coordinator, which starts agents for ready issues |
 | `tui` | Terminal view of the board, agents, Codex reviews, inbox and logs. Keys: `j`/`k`, Enter, `/`, `?`, `p`/`r` (pause, resume), `R` (ask for a fresh Codex review of the selected issue, after `y`), `f` (summary repo filter), `q`. The summary panel (key `6`) shows the Codex first-pass rate (Codex only, per issue stack), rounds, cycle time and Codex review time from the local event log; cost is unknown. No merge key. `--once` prints it as text, `--demo` shows labeled fixtures |
+| `learning [--repo owner/name] [--days 30] [--json]` | Read-only report of recurring Codex review themes and proposed improvements. It never edits instructions or creates issues |
 | `stop` | Interrupts the agents the coordinator started |
 | `pause [--stop]` | Pauses the coordinator: no new agent starts, no gate is approved and nothing merges until `resume`. `--stop` also interrupts the agents running now |
 | `resume` | Ends a pause: the coordinator starts work again |

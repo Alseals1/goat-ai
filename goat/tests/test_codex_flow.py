@@ -11,7 +11,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from goat import autopilot, board as fb, coordinator, review_result
+from goat import autopilot, board as fb, coordinator, learning, review_result
 from goat.board import GoatItem
 from goat.tests.fakes import UPDATED, FakeClient, raw_item
 from goat.tests.test_autopilot import NOW, SHARED, items_of, pr, status
@@ -134,6 +134,8 @@ class RejectionAndRenewedApproval(Flow):
         self.assertIn("goat:ready", self.labels(client))
         self.assertEqual(self.merge_turn(client), [])
         self.assertEqual(client.merged, [])
+        self.assertEqual(learning.report()["reviewed_revisions"], 1)
+        self.assertEqual(learning.report()["themes"][0]["theme"], "unclassified")
 
         self.correct(client, H2)
         self.review(client, "pass")
@@ -144,6 +146,7 @@ class RejectionAndRenewedApproval(Flow):
         self.merge_turn(client)
         self.assertEqual(client.merged, [(12, "squash")])
         self.assertEqual(client.merged_heads[12], H2)
+        self.assertEqual(learning.report()["reviewed_revisions"], 2)
 
     def test_a_failing_test_in_the_evidence_returns_even_when_codex_passes(self):
         client = self.make(comments=[evidence("- `python3 -m unittest`: fail"), spec()])
@@ -165,6 +168,7 @@ class StaleAndMissing(Flow):
         lines = self.review(client, "pass", hook=push)
         self.assertEqual(len(client.writes), before)
         self.assertIn("moved during the review", lines[0])
+        self.assertEqual(learning.report()["reviewed_revisions"], 0)
         self.assertIn("goat:ready", self.labels(client))
 
         self.review(client, "pass")
@@ -175,6 +179,7 @@ class StaleAndMissing(Flow):
     def test_a_missing_result_never_reaches_the_merge(self):
         client = self.make()
         self.review(client, "exit")
+        self.assertEqual(learning.report()["reviewed_revisions"], 0)
         self.assertIn("goat:answer-question", self.labels(client))
         self.assertNotIn("goat:merge-review", self.labels(client))
         self.assertEqual(autopilot.parse_records(client.items[5]["comments"], ME), [])

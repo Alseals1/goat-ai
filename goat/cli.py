@@ -19,11 +19,12 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import sys
 
 from goat import board as fb
 from goat import autopilot, chat, coordinator, doctor, exit_codes, health, retro_facts, retro_proposals, retros, setup, suggestions, team, views, views_json
-from goat import tui_model, tui_sources
+from goat import learning, tui_model, tui_sources
 from goat.actions import POST_KINDS, Goat, GoatError, refuse_ready_when_headless, utc_now
 from goat.cleanup import clean_up
 from goat.config import REPO_ROOT, ConfigError, load_board, load_shared, main_checkout, project_env
@@ -550,6 +551,20 @@ def command_backlog(args):
         print("- none")
 
 
+def command_learning(args):
+    """Report recurring Codex review themes from the local database."""
+    try:
+        result = learning.report(repo=args.repo, days=args.days)
+    except (ValueError, sqlite3.Error) as error:
+        print("goat.py learning: {}".format(error), file=sys.stderr)
+        return exit_codes.GENERAL
+    if args.json:
+        print_json(result)
+    else:
+        for line in learning.text_lines(result):
+            print(line)
+
+
 def command_tui(args):
     """The terminal command center (T14-T15). --once prints the same view as text, and --demo shows labeled fixtures."""
     load = tui_sources.demo_snapshot if args.demo else tui_sources.live_snapshot
@@ -701,6 +716,13 @@ def build_parser():
     tui_command.add_argument("--width", type=positive_int, default=100, help="line width for --once (default 100)")
     tui_command.add_argument("--refresh", type=positive_int, default=tui_model.REFRESH_SECONDS,
                              help="seconds between reads (default {})".format(tui_model.REFRESH_SECONDS))
+
+    learning_command = add("learning", command_learning, "read-only recommendations from Codex review history",
+                           GOAT + " learning --json", item=False)
+    learning_command.add_argument("--repo", help="filter by owner/repository")
+    learning_command.add_argument("--days", type=positive_int, default=learning.DEFAULT_DAYS,
+                                  help="look back 1 to 36500 days (default 30)")
+    learning_command.add_argument("--json", action="store_true", help=json_help)
 
     add("chat", command_chat, "resume the issue's agent session in this terminal, for a live discussion",
         GOAT + " chat 14").add_argument(

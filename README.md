@@ -542,6 +542,30 @@ The Summary panel reads the log, read-only:
 - **Codex review time**: the median model run.
 - **Cost**: always `unknown`. The log records no cost, and nothing here estimates one.
 
+## Learning from Codex reviews
+
+```sh
+python3 ~/.goat-ai/goat.py learning
+python3 ~/.goat-ai/goat.py learning --repo owner/name --days 7
+python3 ~/.goat-ai/goat.py learning --json
+```
+
+The coordinator adds a small observation to the existing local SQLite database after each substantive Codex PR review
+whose head and base still match. It stores repository, issue, PR, commit, a hash of the base branch, time, decision, and
+coarse finding categories by priority. No raw finding text, code, file names, prompts or test evidence is stored in
+this new table. The table is created on the next coordinator write; existing events are preserved.
+
+The report looks back 30 days by default. It groups keyword-based finding categories by distinct repository and issue.
+A PR head/base is counted once, even if reviewed again, and multiple PRs in one stack do not inflate the distinct issue
+count. Two or more issues with the same known theme produce an advisory improvement proposal and references to the
+source issues. Categories are approximate and can overlap; inspect the original reviews before acting. Operational
+holds without findings and moved revisions are excluded. Logs predating the new table cannot be reconstructed into
+findings, and Claude reviews are not covered. No data is collected by running the report.
+
+This is the first learning milestone. It complements `retro-proposals`; the owner can compare both sources when opening
+a backlog issue. It does not change instructions, start agents, contact GitHub, or train a model. Later milestones can
+measure the effect of an approved improvement and incorporate model usage and human feedback.
+
 ## Limits, retries and spend
 
 | What | Limit | Where |

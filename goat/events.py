@@ -6,6 +6,9 @@ lost or deleted store changes no issue or PR. Each event has only these fields: 
 provider, duration, review head SHA, decision and a short reason. Raw prompts, agent output and credentials are never
 stored: the reason is cut to 200 characters and token-like strings are replaced before it is written.
 
+The review_observations table also retains bounded learning categories from current Codex reviews; see goat/learning.py.
+No raw finding summary, path, diff or evidence is written to that table.
+
 Events are deduplicated: the same repository, issue, time, role, decision and review SHA is stored once, so a retried
 write does not count twice.
 """
@@ -16,6 +19,7 @@ import os
 import re
 import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
 
 from goat.config import LOCAL_DIR
 
@@ -50,6 +54,19 @@ CREATE TABLE IF NOT EXISTS events (
     reason TEXT
 );
 CREATE INDEX IF NOT EXISTS events_at ON events (at);
+
+CREATE TABLE IF NOT EXISTS review_observations (
+    repo TEXT NOT NULL,
+    issue INTEGER NOT NULL,
+    pr INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_digest TEXT NOT NULL,
+    at TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    categories TEXT NOT NULL,
+    PRIMARY KEY (repo, issue, pr, head_sha, base_digest)
+);
+CREATE INDEX IF NOT EXISTS review_observations_at ON review_observations (at);
 """
 
 
@@ -158,7 +175,7 @@ class EventStore:
 def _read_only(query, values, path):
     if not os.path.exists(path):
         return []
-    db = sqlite3.connect("file:{}?mode=ro".format(path), uri=True, timeout=5)
+    db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         rows = db.execute(query, values).fetchall()
     except sqlite3.Error:

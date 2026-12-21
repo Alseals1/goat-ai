@@ -230,6 +230,23 @@ Recorded: `start`, `finished` (exit code and duration), `stalled`, `merged` (aut
 
 Not recorded: Claude review outcomes, label changes made by agents through their skills, human approvals, and any cost or token count. Analytics (`goat/analytics.py`) is a pure, read-only module over those rows. Its first-pass rate is Codex-only and per issue stack: it uses the issue-level "pass" or "return" written at the stack handoff (no review SHA), not the per-PR "pr-*" rows, which keep the review durations. A stack whose first part passes and whose second part returns is not a first pass. The rate is labeled that way everywhere it appears. Cycle time runs from an issue's first recorded event to its merge. Cost is reported as unknown.
 
+
+### Learning observations
+
+The coordinator extends the same SQLite file with an additive `review_observations` table. It records one substantive
+Codex review per repository/issue/PR/head/base, only after the current head and base have been re-read. Repeated runs
+on an unchanged revision do not inflate the sample. A hold without findings (such as a timeout) is not an observation.
+The base branch is hashed. Finding summaries are classified in memory into a bounded set of coarse, possibly
+overlapping themes and priorities; the raw summaries, evidence and paths are not retained in this table. Observation
+write failures are logged without changing any review or merge decision.
+
+`goat.py learning` opens the existing database read-only, filters a UTC lookback window and optional repository, and
+counts distinct repository/issue pairs per theme. It offers a static advisory recommendation only for known themes
+affecting at least two issues. A missing database or old schema is reported explicitly; corrupt data is an error.
+No historic finding text is reconstructed, no new review is launched, and no instructions, GitHub objects, or model
+parameters are modified. Keyword classification is approximate; these results are candidates for human validation
+alongside the existing retrospective process. The JSON report is versioned for future dashboard use.
+
 ## Limits
 
 These are the limits the code enforces. There is no monetary spend cap and no token budget (F27), and no limit on how long an agent run may last.
