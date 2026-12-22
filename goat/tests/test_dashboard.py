@@ -107,6 +107,10 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertTrue(json.loads(body)["demo"])
         self.assertNotIn("Access-Control-Allow-Origin", headers)
+        code, headers, body = self.request("GET", "/grain.svg")
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Content-Type"], "image/svg+xml")
+        self.assertTrue(body.startswith(b"<svg"))
 
     def test_reject_cross_origin_and_host(self):
         self.assertEqual(self.request("GET", "/api/snapshot", {"Host":"attacker.test"})[0], 403)

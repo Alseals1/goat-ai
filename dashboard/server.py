@@ -18,7 +18,8 @@ from goat.github import GitHubClient, GitHubError
 HERE = Path(__file__).resolve().parent
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
           "/dashboard.css": ("dashboard.css", "text/css; charset=utf-8"),
-          "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8")}
+          "/dashboard.js": ("dashboard.js", "text/javascript; charset=utf-8"),
+          "/grain.svg": ("grain.svg", "image/svg+xml")}
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 REFRESH_SECONDS = 30
 
