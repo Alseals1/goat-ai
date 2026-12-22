@@ -106,7 +106,8 @@ def stalled_items(candidates, user_id, running_items, attempts, now):
 
 
 def choose_launches(candidates, user_id, running_items, attempts, free_slots, now,
-                    running_per_repo=None, max_per_repo=None, running_per_role=None, max_per_role=None):
+                    running_per_repo=None, max_per_repo=None, running_per_role=None, max_per_role=None,
+                    held_roles=None):
     """Returns (launches, skipped).
 
     candidates: (repo path, GoatItem) for G.O.A.T. items on each project's board.
@@ -114,6 +115,9 @@ def choose_launches(candidates, user_id, running_items, attempts, free_slots, no
     max_per_repo: the most agents at once in one repo, or None for no limit.
     running_per_role: role -> number of agents running in that role now.
     max_per_role: role -> the most agents at once in that role. A role that is not in it has no limit.
+    held_roles: role -> reason, for roles the coordinator never starts as an agent under its config (the review, when
+      review.provider is codex). Their items are skipped with that reason before any slot is counted, so a held item
+      never takes a slot that another item could use.
     The limits are checked in this order: overall (free_slots), repo, role. The skip reason names the first one hit.
     launches: up to free_slots dicts with item, ref, role, model, repo path and attempt key, in start order.
       ref is the item's worktree folder name and the skill argument: the issue number.
@@ -126,6 +130,8 @@ def choose_launches(candidates, user_id, running_items, attempts, free_slots, no
             continue
         role = next_role(item, now)
         reason = skip_reason(item, role, running_items, attempts)
+        if reason is None and role in (held_roles or {}):
+            reason = held_roles[role]
         if reason is None:
             ready.append((repo_path, item, role))
         else:

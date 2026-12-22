@@ -412,6 +412,23 @@ class RouteTests(unittest.TestCase):
         launches = [{"role": "review", "label": "#5"}]
         self.assertEqual(coordinator.hold_review_launches(launches, {}), launches)
 
+    def test_a_review_waiting_for_codex_leaves_the_repo_slot_to_other_issues(self):
+        # The stuck case: a review agent's claim expired (goat:working), review.provider is codex, and the repo allows
+        # one agent. The review must not take the slot, or the plan and intake issues wait forever.
+        now = datetime(2026, 12, 22, 2, 0, tzinfo=timezone.utc)
+        def issue(number, stage, status, claim="", expires=None):
+            return GoatItem(id=number, board_id=REPO_NAME, name="Issue " + number, url="", updated_at=UPDATED,
+                            status=stage, goat_status=status, size="M", priority="next", owner_ids=[ME], claim=claim,
+                            claim_expires=expires, stage=stage, labels=["stage:" + stage])
+        stale = issue("78", "review", "working", claim="review|s1", expires=now - timedelta(days=4))
+        candidates = [(PATH, stale), (PATH, issue("77", "plan", "ready")), (PATH, issue("120", "intake", "ready"))]
+        config = {"review": {"provider": "codex"}}
+        launches, skipped = coordinator.choose_launches(
+            candidates, ME, set(), {}, 4, now, running_per_repo={}, max_per_repo=1, held_roles=coordinator.held_roles(config))
+        self.assertEqual([(launch["item"], launch["role"]) for launch in launches], [("77", "plan")])
+        self.assertIn(("#78 Issue 78", coordinator.CODEX_REVIEW_HELD), skipped)
+        self.assertEqual(coordinator.held_roles({}), {})
+
 
 if __name__ == "__main__":
     unittest.main()

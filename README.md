@@ -365,7 +365,7 @@ The coordinator starts the agents for you: every 15 minutes it reads each projec
 
    - The `repos` keys are labels for you. The GitHub repo of each checkout comes from its `.env` or its `origin` remote. All repos use your one `gh` login.
    - Do not set `GOAT_GITHUB_*` variables in the shell that runs the coordinator. They would win over every project's `.env`, so the coordinator stops with a message.
-   - `maxAgents` limits agents across all repos. `maxAgentsPerRepo` is optional (no limit when it is not set). Set it to 1 when a repo's agents would share local services, such as a database or a dev server port.
+   - `maxAgents` limits agents across all repos. `maxAgentsPerRepo` is optional (no limit when it is not set). Set it to 1 when a repo's agents would share local services, such as a database or a dev server port. With `review.provider` set to `codex`, an issue waiting for its Codex review takes no slot: the coordinator runs that review itself.
    - `maxAgentsByRole` is optional: the most agents at once in one role, so long Implement runs cannot take every slot. The caps are ceilings in the shared `maxAgents` pool, not reserved slots. `retro` defaults to 1 and only gets the slots that stage agents leave free. The autopilot roles `qa` and `pm` default to 1 each.
    - `notifications` (default `true`): a desktop notification (macOS or Linux) when an issue stalls. Set it to `false` to turn them off. The comment on the issue is posted either way.
    - `autoAdvanceMerged` (default `true`): when a person merges a PR, the coordinator moves its issue from `goat:merge-review` to `stage:staging`. Set it to `false` to do that by hand.
