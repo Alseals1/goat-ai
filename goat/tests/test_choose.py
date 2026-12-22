@@ -28,12 +28,12 @@ def item(item_id="1", stage="intake", goat_status="ready", owner=ME, size="", pr
 
 
 def choose(items, running=(), attempts=None, slots=3, running_per_repo=None, max_per_repo=None,
-           running_per_role=None, max_per_role=None):
+           running_per_role=None, max_per_role=None, held_roles=None):
     """items: GoatItems, all in /code/project, or (repo path, GoatItem) pairs."""
     candidates = [entry if isinstance(entry, tuple) else ("/code/project", entry) for entry in items]
     return choose_launches(candidates, ME, set(running), attempts or {}, slots, NOW,
                            running_per_repo=running_per_repo, max_per_repo=max_per_repo,
-                           running_per_role=running_per_role, max_per_role=max_per_role)
+                           running_per_role=running_per_role, max_per_role=max_per_role, held_roles=held_roles)
 
 
 class ModelTests(unittest.TestCase):
@@ -146,6 +146,21 @@ class ReposTests(unittest.TestCase):
     def test_no_per_repo_limit_by_default(self):
         launches, _ = choose([item("a1"), item("a2")], running_per_repo={"/code/project": 5})
         self.assertEqual(len(launches), 2)
+
+    def test_a_held_role_takes_no_slot(self):
+        # Review sorts first (later stage). Held, it must leave the repo's one slot to the intake.
+        items = [item("r", stage="review"), item("i", stage="intake")]
+        launches, skipped = choose(items, max_per_repo=1, slots=1, held_roles={"review": "held for Codex"})
+        self.assertEqual([launch["item"] for launch in launches], ["i"])
+        self.assertEqual(skipped, [("#r Item r", "held for Codex")])
+
+    def test_a_held_reason_is_not_a_slot_limit(self):
+        _, skipped = choose([item("r", stage="review")], held_roles={"review": "held for Codex"})
+        self.assertFalse(is_slot_limit(skipped[0][1]))
+
+    def test_without_held_roles_review_still_starts(self):
+        launches, _ = choose([item("r", stage="review")], max_per_repo=1)
+        self.assertEqual([launch["role"] for launch in launches], ["review"])
 
 
 

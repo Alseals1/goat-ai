@@ -714,16 +714,29 @@ def start_agent(launch, worktree):
     }
 
 
+CODEX_REVIEW_HELD = ("review.provider is codex, so the Codex review runs in the coordinator; it starts from "
+                     "goat:ready")
+
+
+def held_roles(config):
+    """Role -> skip reason, for the roles the coordinator never starts as an agent under this config: the review while
+    review.provider is codex. choose_launches skips them before it counts slots, so an issue waiting for its Codex
+    review does not take its repo's agent slot from the other issues there."""
+    if providers.review_provider(config) == "codex":
+        return {"review": CODEX_REVIEW_HELD}
+    return {}
+
+
 def hold_review_launches(launches, config):
     """Drops the review launches while review.provider is codex: the Codex review runs in codex_reviews, not as an
-    agent, and Claude must never stand in for a required Codex review. Returns the launches that remain."""
+    agent, and Claude must never stand in for a required Codex review. Returns the launches that remain.
+    choose_launches already skips them through held_roles; this is the backstop for any other path to a launch."""
     if providers.review_provider(config) != "codex":
         return launches
     kept = []
     for launch in launches:
         if launch["role"] == "review":
-            log("Not starting {}: review.provider is codex, so the Codex review runs in the coordinator.".format(
-                launch["label"]))
+            log("Not starting {}: {}.".format(launch["label"], CODEX_REVIEW_HELD))
         else:
             kept.append(launch)
     return kept
@@ -1592,7 +1605,7 @@ def tick(config, state, dry_run):
     launches, skipped = choose_launches(
         candidates, user_id, running_items, state["attempts"], free_slots, now,
         running_per_repo=running_per_repo, max_per_repo=max_per_repo,
-        running_per_role=running_per_role, max_per_role=max_per_role,
+        running_per_role=running_per_role, max_per_role=max_per_role, held_roles=held_roles(config),
     )
     launches = hold_review_launches(launches, config)
     mark_autopilot(config, launches)
@@ -1674,6 +1687,7 @@ def follow_up(config, state, run, dry_run):
         [(repo_path, item)], user_id, running_items, state["attempts"], free_slots, datetime.now(timezone.utc),
         running_per_repo=running_per_repo, max_per_repo=config["coordinator"]["maxAgentsPerRepo"],
         running_per_role=running_per_role, max_per_role=config["coordinator"]["maxAgentsByRole"],
+        held_roles=held_roles(config),
     )
     for item_label, reason in skipped:
         log("Not starting {}: {}".format(item_label, reason))
