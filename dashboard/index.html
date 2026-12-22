@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>G.O.A.T. AI | Command Center</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script defer src="/dashboard.js"></script>
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+  <div class="brand"><span class="brand-mark">G</span><div><strong>G.O.A.T. AI</strong><small>Software Factory</small></div></div>
+  <div class="nav-caption">Workspace</div>
+  <nav aria-label="Dashboard sections">
+    <button class="nav-item active" data-page="overview" aria-current="page"><span class="nav-dot">▦</span> Overview</button>
+    <button class="nav-item" data-page="pipeline"><span class="nav-dot">▤</span> Pipeline</button>
+    <button class="nav-item" data-page="team"><span class="nav-dot">◎</span> Agent team</button>
+    <button class="nav-item" data-page="intelligence"><span class="nav-dot">↗</span> Intelligence</button>
+    <button class="nav-item" data-page="usage"><span class="nav-dot">◈</span> Usage &amp; budgets</button>
+  </nav>
+  <div class="sidebar-bottom"><div class="local-indicator"><span class="status-dot"></span> Local workspace</div><span>Read-only · localhost</span></div>
+</aside>
+<main>
+  <header class="topbar"><div class="breadcrumb">Factory <span>/</span> <strong id="breadcrumb">Overview</strong></div><div class="top-actions"><span id="mode" class="pill neutral">Connecting</span><button id="refresh" class="button" type="button">↻ Refresh</button></div></header>
+  <div class="content">
+    <div class="headline"><div><h1 id="page-title">Factory overview</h1><p id="page-subtitle">Track the work, the team and the decisions that need your attention.</p></div><div class="last-update" id="updated" aria-live="polite">Waiting for data</div></div>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="overview" class="page">
+      <div class="metric-grid">
+        <article class="metric"><div class="eyebrow">Coordinator</div><strong id="m-coordinator">—</strong><span id="m-coordinator-sub">Checking heartbeat</span></article>
+        <article class="metric"><div class="eyebrow">Active factory issues</div><strong id="m-work">—</strong><span id="m-work-sub">Across configured repositories</span></article>
+        <article class="metric"><div class="eyebrow">Awaiting a person</div><strong id="m-wait">—</strong><span>Gates, questions and stalled work</span></article>
+        <article class="metric"><div class="eyebrow">Recorded first-pass rate</div><strong id="m-quality">—</strong><span id="m-quality-sub">Last 30 days · measured implementations</span></article>
+      </div>
+      <div class="grid-main">
+        <article class="panel"><div class="panel-header"><div><h2>Work in progress</h2><p>Current issue stage · all configured repos</p></div><button class="text-button" data-jump="pipeline">View pipeline →</button></div><div id="stage-bars" class="stage-bars"></div></article>
+        <article class="panel"><div class="panel-header"><div><h2>Factory safeguards</h2><p>Current local configuration</p></div></div><div id="safeguards" class="safeguards"></div></article>
+      </div>
+      <div class="grid-main">
+        <article class="panel"><div class="panel-header"><div><h2>Needs your attention</h2><p>Open issues waiting for a human decision</p></div></div><div id="attention" class="list-content"></div></article>
+        <article class="panel"><div class="panel-header"><div><h2>Recent activity</h2><p>Latest recorded coordinator decisions</p></div></div><div id="activity" class="list-content"></div></article>
+      </div>
+    </section>
+    <section id="pipeline" class="page" hidden>
+      <div class="panel"><div class="panel-header"><div><h2>Issue pipeline</h2><p>GitHub remains the source of truth.</p></div></div>
+      <div class="filters"><label>Repository<select id="repo-filter"><option value="">All repositories</option></select></label><label>Search<input id="search" placeholder="Issue number or title" type="search"></label><label>Status<select id="status-filter"><option value="">All statuses</option><option value="attention">Awaiting a person</option><option value="ready">Ready</option><option value="working">Working</option></select></label></div>
+      <div class="table-wrap"><table><thead><tr><th>Issue</th><th>Stage</th><th>Status</th><th>Next action</th><th>Risk</th></tr></thead><tbody id="issue-table"></tbody></table></div><div id="pipeline-status" class="footnote"></div></div>
+      <article class="panel"><div class="panel-header"><div><h2>Codex review records</h2><p>Coordinator cache and queued re-review requests — not GitHub approval.</p></div></div><div id="reviews" class="list-content"></div></article>
+    </section>
+    <section id="team" class="page" hidden><article class="panel"><div class="panel-header"><div><h2>Agent team</h2><p>Named roles and recorded assignments</p></div></div><div id="agent-cards" class="agent-grid"></div></article><article class="panel"><div class="panel-header"><div><h2>Provider availability</h2><p>Executable detection only; login status is not verified here.</p></div></div><div id="provider-list" class="list-content"></div></article></section>
+    <section id="intelligence" class="page" hidden><div class="metric-grid intelligence-metrics"><article class="metric"><div class="eyebrow">Reviewed revisions</div><strong id="l-revisions">—</strong><span>Recorded Codex observations</span></article><article class="metric"><div class="eyebrow">Reviewed issues</div><strong id="l-issues">—</strong><span>Distinct issues · last 30 days</span></article><article class="metric"><div class="eyebrow">Recommendations</div><strong id="l-proposals">—</strong><span>Advisory, owner-reviewed</span></article></div><article class="panel"><div class="panel-header"><div><h2>Recurring findings</h2><p>Keyword-based themes; inspect original reviews before acting.</p></div></div><div id="learning-list" class="list-content"></div></article><article class="panel"><div class="panel-header"><div><h2>Improvement decisions</h2><p>Recorded owner decisions; this view makes no changes.</p></div></div><div id="improvement-list" class="list-content"></div></article></section>
+    <section id="usage" class="page" hidden><div class="metric-grid intelligence-metrics"><article class="metric"><div class="eyebrow">Accounted today (UTC)</div><strong id="u-today">—</strong><span id="u-today-label">Known costs and reserves</span></article><article class="metric"><div class="eyebrow">Monthly allowance (UTC)</div><strong id="u-month">—</strong><span id="u-month-label">Estimated admission allowance</span></article><article class="metric"><div class="eyebrow">Recorded model calls</div><strong id="u-runs">—</strong><span>Last 30 days · all repositories</span></article></div><article class="panel"><div class="panel-header"><div><h2>Agent scorecards</h2><p>Recorded model runs, not subscription billing.</p></div></div><div class="table-wrap"><table><thead><tr><th>Role / model</th><th>Runs</th><th>Median time</th><th>First pass</th><th>Reported USD</th></tr></thead><tbody id="score-table"></tbody></table></div><div class="footnote" id="score-note"></div></article><article class="panel"><div class="panel-header"><div><h2>Admission budgets</h2><p>Reservations limit new admissions, not in-flight spending.</p></div></div><div id="budget-list" class="list-content"></div></article></section>
+    <footer>G.O.A.T. AI · Read-only dashboard · No actions run from this page.</footer>
+  </div>
+</main>
+</div>
+</body>
+</html>
