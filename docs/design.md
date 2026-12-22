@@ -228,7 +228,7 @@ The coordinator writes the telemetry tables in `~/.goat-ai/events.sqlite3` (`goa
 
 Recorded: `start`, `finished` (exit code and duration), `stalled`, `merged` (autopilot), Codex `pass`, `return` and `hold`, `re-review`, and `re-review-refused`.
 
-Not recorded: Claude review outcomes, label changes made by agents through their skills, human approvals, and any cost or token count. Analytics (`goat/analytics.py`) is a pure, read-only module over those rows. Its first-pass rate is Codex-only and per issue stack: it uses the issue-level "pass" or "return" written at the stack handoff (no review SHA), not the per-PR "pr-*" rows, which keep the review durations. A stack whose first part passes and whose second part returns is not a first pass. The rate is labeled that way everywhere it appears. Cycle time runs from an issue's first recorded event to its merge. Cost is reported as unknown.
+Not recorded in the original events table: Claude review outcomes, label changes made by agents through their skills, human approvals, or cost and tokens (the separate model_runs table tracks available usage). Analytics (`goat/analytics.py`) is a pure, read-only module over those rows. Its first-pass rate is Codex-only and per issue stack: it uses the issue-level "pass" or "return" written at the stack handoff (no review SHA), not the per-PR "pr-*" rows, which keep the review durations. A stack whose first part passes and whose second part returns is not a first pass. The rate is labeled that way everywhere it appears. Cycle time runs from an issue's first recorded event to its merge. Cost is reported as unknown.
 
 
 ### Learning observations
@@ -269,7 +269,7 @@ does to full turns. Scorecards and budget status are read-only versioned JSON vi
 
 ## Limits
 
-These are the limits the code enforces. There is no monetary spend cap and no token budget (F27), and no limit on how long an agent run may last.
+These are the limits the code enforces. Optional estimated monetary admission budgets exist, but there is no hard cap on actual in-flight spend, token consumption or how long a Claude agent run may last.
 
 | Limit | Value | Why |
 | --- | --- | --- |
@@ -287,6 +287,12 @@ These are the limits the code enforces. There is no monetary spend cap and no to
 ## Local and hosted enforcement
 
 Local enforcement is the coordinator and the agents' deny rules, on the developer's machine. It is only as strong as that machine's `gh` login and the coordinator's uptime. Hosted enforcement is GitHub's branch protection and required checks, and CODEOWNERS on the workflow folders. The autopilot never merges into `main` or `master`, whatever the hosted settings say. The split is described for users in the README and in [docs/pr-workflow.md](pr-workflow.md).
+
+The owner can run the read-only `release-check` audit on any PR, including non-factory work. It checks exact
+head and base evidence, independent-review login allowlists, named CI and readable classic branch protection.
+It reports holds but never writes a status, authorizes a merge, or changes the automatic coordinator path.
+Live GitHub branch enforcement, separate reviewer identity and the disposable-PR test remain owner setup
+requirements. See the [release audit guide](pr-workflow.md#owner-release-readiness-audit).
 
 ## Known limits
 

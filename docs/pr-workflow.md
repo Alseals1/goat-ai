@@ -107,3 +107,69 @@ Local enforcement works only while the coordinator runs on a machine whose `gh` 
 - **Branch protection does not list `goat/tests`.** The status must have posted at least once before it can be required. Let one run finish, then add it.
 
 Rollback is in the section above: remove the two workflow files, and remove the requirement from branch protection and from `autopilot.requiredChecks`.
+
+## Owner release-readiness audit
+
+The factory's own CI uses two checks, `Tests (Python 3.10)` and `Tests (Python 3.14)`.
+For a target app, use its own named CI checks (including `goat/tests` if installed).
+The release audit works for ordinary PRs, not just issues managed by the factory:
+
+```sh
+python3 ~/.goat-ai/goat.py release-check --repo owner/name --pr 42 \
+  --reviewer independent-reviewer \
+  --check 'Tests (Python 3.10)' --check 'Tests (Python 3.14)' --json
+```
+
+Replace the example reviewer with a trusted GitHub login that **did not implement the change**.
+The owner chooses the independent reviewer, not the implementing agent. Use a distinct fresh Codex
+session and reviewer identity, and retain the reviewed diff and real test evidence. The local
+coordinator's Codex review records do not automatically become GitHub review approvals.
+
+The audit checks the PR's current head commit, target branch and base commit, requires an open,
+non-draft, mergeable PR, inspects each named CI check and all additional checks in readable classic
+branch protection, and looks for submitted GitHub **APPROVED** reviews from allowlisted non-author
+logins. The latest decisive review per login counts; a later changes-requested or dismissal revokes
+a pass. A reviewed commit alone is not enough: after independently inspecting the exact head and
+base, the reviewer includes the audit's `expected_review_line` as a standalone line in their
+approval body. A comment or approval from a stale revision does not count. If either revision
+moves, ask for a new review. The audit independently checks the target branch tip and confirms the
+head includes the current base commit; an inaccessible comparison holds. It re-reads both the PR
+identity and the target branch tip at the end.
+
+The report requires classic protection with the named checks required, branches up to date,
+at least one approval, stale approvals dismissed, latest-push approval, administrators included,
+no listed PR bypass allowance and force pushes disabled. It requires the configured minimum approval
+count to be met by the supplied trusted reviewers, each pinned to the exact revision. Missing,
+failed, skipped, pending and ambiguous duplicate-name checks hold. Missing access to classic
+protection also holds; the owner needs Administration read access to query it.
+
+**This is a conservative read-only diagnostic, not a hosted gate or a merge authorization.**
+It writes no files, issues, statuses or settings and calls no models. A zero exit code and
+`checks_passed` mean the inspected conditions passed at that instant; `hold` exits 1.
+GitHub errors exit nonzero. The command cannot establish who wrote code, whether another agent used
+the reviewer's credentials, required CODEOWNERS approval, check source trust, ruleset-only policies
+or all bypass paths. Confirm those in GitHub, including the expected app as status-check source.
+A reviewer must really inspect the changes before recording the pinned approval. The audit does
+not generate approvals. A reviewer's login alone is not evidence of model identity.
+GitHub's required checks and reviews must still enforce the gate at merge time.
+
+### Live acceptance checklist (owner action required)
+
+Keep unattended merging disabled until this is proven. On each target branch, in GitHub:
+
+1. Require PRs, the named CI checks (from the intended app), up-to-date branches, and approval
+   from an independent reviewer. Dismiss stale approvals, require approval of the latest push
+   by another reviewer, and disallow bypass, including for administrators. Protect the workflow,
+   check scripts and CODEOWNERS itself with required owner review. If using rulesets, inspect
+   their effective enforcement and bypass lists separately.
+2. Open an owner-authorized disposable PR; assert a missing review and pending/failed CI hold.
+3. Have the designated independent reviewer review the exact revision and submit the pinned
+   approval. Wait for real CI and run the audit. Confirm GitHub itself blocks any missing requirement.
+4. Add a harmless new commit without merging. Assert the old approval no longer counts, test CI
+   reruns, and the audit holds. Repeat with a retargeted/base-changed PR.
+5. Obtain new review and green CI, rerun the audit, and let the owner decide whether to merge
+   or close the disposable PR. Record PR, commit, reviewer and workflow links.
+6. Repeat with a factory-agent-authored PR and a human-authored PR.
+
+This is not complete until the live checks above pass. Local fixture tests cannot establish hosted
+branch enforcement or that Codex authenticated to the target project.

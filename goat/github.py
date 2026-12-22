@@ -18,6 +18,7 @@ import json
 import re
 import subprocess
 import time
+from urllib.parse import quote
 
 from goat import exit_codes
 
@@ -207,6 +208,29 @@ class GitHubClient:
                 "base": data.get("baseRefName"), "branch": data.get("headRefName"),
                 "head_sha": (data.get("headRefOid") or "").lower() or None,
                 "checks": data.get("statusCheckRollup") or [], "updated_at": data.get("updatedAt")}
+
+    def release_revision(self, number):
+        """Read the PR's identity, state and exact head/base commits for the owner's release audit."""
+        return self.api("GET", "repos/{repo}/pulls/%s" % int(number))
+
+    def release_reviews(self, number):
+        """Read all submitted PR reviews (the API returns them oldest first)."""
+        return self.api("GET", "repos/{repo}/pulls/%s/reviews?per_page=100" % int(number), paginate=True)
+
+    def branch_protection(self, branch):
+        """Read classic protection only; missing access is not proof that a branch is unprotected."""
+        return self.api("GET", "repos/{repo}/branches/%s/protection" % quote(branch, safe=""))
+
+    def release_base_tip(self, branch):
+        """Current tip of a target branch, independently of the PR's base data."""
+        data = self.api("GET", "repos/{repo}/branches/%s" % quote(branch, safe=""))
+        return (data.get("commit") or {}).get("sha") if isinstance(data, dict) else None
+
+    def release_contains_base(self, base_sha, head_sha):
+        """Check whether the exact PR head includes the exact base commit."""
+        data = self.api("GET", "repos/{repo}/compare/%s...%s?per_page=1" % (base_sha, head_sha))
+        return (isinstance(data, dict) and data.get("status") in ("ahead", "identical")
+                and type(data.get("behind_by")) is int and data["behind_by"] == 0)
 
     def pr_review(self, number):
         """What a read-only review reads of one PR, and nothing else: {"repo", "number", "state", "head_sha", "base",
