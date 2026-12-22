@@ -17,7 +17,7 @@ and learning ledger, not a second issue board.
 | Test and merge policy | `goat/autopilot.py`, `.github/workflows/ci.yml`, `docs/workflows/` | Factory CI, target-repo workflow templates, exact-head review records and merge restrictions |
 | Evidence and learning | `goat/events.py`, `goat/analytics.py`, `goat/learning.py`, `goat/improvements.py`, `goat/operations.py` | Events, recurring themes, owner decisions, routing, reservations and scorecards |
 | Operator tools | `goat/cli.py`, `goat/tui*.py`, `goat/health.py`, `goat/pause.py`, Discord | Control and monitor the work; no direct TUI merge |
-| Existing visualization | `viz/` | Optional local animated floor; distinct from a future operations dashboard |
+| Existing visualization | `viz/` | Optional local animated floor; distinct from the read-only executive dashboard |
 
 GitHub issue → Maya (intake) → size gate → Theo (plan) → plan gate where required →
 Jordan (implementation in an isolated worktree) → draft PR → CI + Priya (review via
@@ -109,4 +109,4 @@ backup operation, and back up config privately. Do not delete the ledger as rout
   SHAs. The dashboard must consume existing versioned JSON contracts and not duplicate gate,
   model or budget policy.
 
-No dashboard implementation is included in this milestone.
+The initial read-only dashboard is documented in [the dashboard README](../dashboard/README.md). Its demo and local data reads do not waive the outstanding live enforcement checks above.

@@ -528,6 +528,19 @@ The view has six panels: **Board** (your issues and the exact next step of each)
 
 There is no merge key. Pause, resume and re-review run the coordinator's own handlers. The view itself only reads files and GitHub.
 
+## Executive dashboard (local, read-only)
+
+From the factory checkout, preview the dashboard with labeled example data:
+
+```sh
+python3 dashboard/server.py --demo
+```
+
+Open http://127.0.0.1:8766. To use the real configured repositories and local SQLite ledger, stop the demo
+and run `python3 dashboard/server.py` instead. It is safe to open while the coordinator is stopped.
+The dashboard does not start, pause or resume agents, change labels, post reviews or merge PRs.
+See [dashboard/README.md](dashboard/README.md) for sources and limitations.
+
 ## Event log and metrics
 
 The coordinator writes a local log to `~/.goat-ai/events.sqlite3`. It records what happened and how long it took: the start and finish of each agent run (with its duration and exit code), stalls, autopilot merges, Codex decisions (pass, return, hold, with the head SHA and the model's run time), and re-review requests and refusals. Each row holds the repository, the issue number, the time, the role, the provider, the duration, the review head SHA, the decision and a reason of at most 200 characters. Token-shaped text is replaced before it is written. Prompts, agent output and credentials are not stored.
