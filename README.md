@@ -72,6 +72,7 @@ A project is a GitHub repo whose issues the factory works on, with a local check
    | --- | --- |
    | `stage:intake` + `goat:ready` | `/goat-intake <number>` |
    | `stage:intake` + `goat:approved` | `/goat-plan <number>` |
+   | `stage:intake` + `goat:approved` + `size:S` + `plan:skip` | `/model sonnet`, then `/goat-implement <number>` |
    | `stage:plan` + `goat:ready` | `/goat-plan <number>` |
    | `stage:plan` + `goat:approved` | `/model sonnet` (sizes S and M) or `/model opus` (L), then `/goat-implement <number>` |
    | `stage:implement` + `goat:ready` | The same as the row above |
@@ -210,6 +211,7 @@ It only works while the coordinator is running, and it checks the channel every 
 | `size:S`, `size:M`, `size:L`, `size:XL` | The size: sets the gates and the model |
 | `prio:blocker`, `first`, `next`, `later`, `last`, `best-effort` | Priority, in this order |
 | `risk:low`, `risk:medium`, `risk:high` | The merge risk the Review agent scored for the PR. It only informs: nothing acts on it yet |
+| `plan:skip` | Set by Intake on a small fix (`size:S`): it goes from the size gate to Implement, with no Plan stage. Remove it before you approve to get a plan |
 
 An issue keeps one label of each kind. G.O.A.T. keeps the claim, the PR link and a short summary in one comment that starts with a hidden `goat:state` marker: do not edit or delete it. The long stage outputs (intake summary, spec and plan, review notes) are "Doc" comments.
 

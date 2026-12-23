@@ -132,12 +132,14 @@ Releasing ends your turn on the issue. Three steps, in this order:
 3. **Release** with a handoff note for whoever acts next:
 
    ```sh
-   python3 ~/.goat-ai/goat.py release <number> --stage <stage> --goat-status <status> [--size S|M|L|XL] [--pr <url>] [--risk low|medium|high] --file - <<'EOF'
+   python3 ~/.goat-ai/goat.py release <number> --stage <stage> --goat-status <status> [--size S|M|L|XL] [--pr <url>] [--risk low|medium|high] [--skip-plan] --file - <<'EOF'
    <handoff note>
    EOF
    ```
 
    `--risk` is for the Review agent only, and required when it releases to `merge-review`. Any other role that passes it is refused.
+
+   `--skip-plan` is for the Intake agent only: a size S fix goes from the size gate to Implement, with no Plan stage. The goat-intake skill says when. It sets the `plan:skip` label.
 
    This posts the handoff as a comment (mentioning the assignee when a person must act), sets the `stage:`, `goat:`, `size:` and `risk:` labels, saves the PR link, clears your claim, and stores a run record with token use on this machine (section 12). It prints that record.
 
@@ -175,7 +177,7 @@ A gate is where a person must look before work goes on. When your stage ends at 
 
 What a person can do, and what happens next:
 
-- **Approve** by swapping the gate label for `goat:approved`. The next stage's agent claims the issue and the stage label moves forward.
+- **Approve** by swapping the gate label for `goat:approved`. The next stage's agent claims the issue and the stage label moves forward. After the size gate that is Plan, or Implement for a size S issue with the `plan:skip` label. A person who wants a plan removes that label, or raises the size, before approving.
 - **Ask for changes** by commenting what to change and swapping the gate label for `goat:ready`. The issue returns to your stage: read the request in `goat.py show` and do what it says.
 - **At the merge gate**, changes are Implement's job, so the person also swaps `stage:review` for `stage:implement`.
 - **Merge.** After a person merges the PR, the coordinator moves the issue to `stage:staging`. The person closes the issue when it is finished.

@@ -189,9 +189,10 @@ class Goat:
 
     # ---------- Writes ----------
 
-    def write_labels(self, item, goat_status=None, stage=None, size=None, clear_goat_status=False, risk=None):
+    def write_labels(self, item, goat_status=None, stage=None, size=None, clear_goat_status=False, risk=None,
+                     skip_plan=None):
         add, remove = fb.label_changes(item, goat_status=goat_status, stage=stage, size=size,
-                                       clear_goat_status=clear_goat_status, risk=risk)
+                                       clear_goat_status=clear_goat_status, risk=risk, skip_plan=skip_plan)
         self.client.set_labels(item.id, add=add, remove=remove)
 
     def write_state(self, item, **changes):
@@ -232,7 +233,9 @@ class Goat:
         expires = now + timedelta(minutes=lease_minutes(self.shared, role))
         self.write_state(item, claim=fb.claim_text(role, self.session_id), claimExpires=iso(expires))
         # Goat status approved: the gate passed, so the issue moves to this role's stage.
-        self.write_labels(item, goat_status=fb.WORKING, stage=role if item.stage != role else None)
+        # A Plan claim means the issue gets a plan after all, so a leftover plan:skip label goes.
+        self.write_labels(item, goat_status=fb.WORKING, stage=role if item.stage != role else None,
+                          skip_plan=False if role == "plan" else None)
 
         after, _ = self.load(item.id)
         if after.claim_session != self.session_id or not fb.same_label(after.goat_status, fb.WORKING):
@@ -318,8 +321,38 @@ class Goat:
 
     # ---------- Release ----------
 
+    def check_skip_plan(self, item, stage, goat_status, size, skip_plan):
+        """Raises GoatError when Intake may not send this issue past the Plan stage. Runs before anything is written.
+
+        Only a size S fix may skip it, only with a "Spec and plan" section for Implement and Review to work from, and
+        never around the size gate."""
+        if not skip_plan:
+            if item.claim_role == "intake" and stage == "implement":
+                raise GoatError("Intake sends an issue to implement only with --skip-plan (a size S fix).")
+            return
+        if item.claim_role != "intake":
+            raise GoatError("Only the Intake agent sets --skip-plan.")
+        rules = self.shared.get("tiers", {}).get(fb.SKIP_PLAN_SIZE, {})
+        if rules.get("skipPlan") is not True:
+            raise GoatError("Skipping the plan is off: tiers.S.skipPlan is not true in goat-config.json. "
+                            "Release without --skip-plan.")
+        if size != fb.SKIP_PLAN_SIZE:
+            raise GoatError("--skip-plan is only for size S: add --size S, or release without --skip-plan.")
+        if item.size and item.size != fb.SKIP_PLAN_SIZE:
+            raise GoatError("The issue already has size {}, so it needs a plan. Release without --skip-plan.".format(item.size))
+        if not any(section["title"] == "Spec and plan" for section in item.doc_sections):
+            raise GoatError('--skip-plan needs a "Spec and plan" Doc section for Implement to build from. Write it first.')
+        # A missing tierGate counts as a gate, so a config mistake cannot remove a person's approval.
+        gated = rules.get("tierGate", True)
+        wanted = ("intake", fb.TIER_REVIEW) if gated else ("implement", fb.READY)
+        if (stage, goat_status) != wanted:
+            raise GoatError("With --skip-plan, release with --stage {} --goat-status {}.".format(*wanted))
+        if fb.SKIP_PLAN_LABEL not in item.labels and fb.SKIP_PLAN_LABEL not in self.client.existing_labels():
+            raise GoatError("This repo has no {} label. A person adds it with `goat.py setup-repo`. Until then, release "
+                            "without --skip-plan.".format(fb.SKIP_PLAN_LABEL))
+
     def release(self, item_ref, stage, goat_status, handoff, summary=None, size=None, pr_url=None, usage=None,
-                risk=None):
+                risk=None, skip_plan=False):
         """Posts the handoff, sets the new stage, goat status, size and merge risk, then clears the claim.
 
         Only the Review agent scores merge risk, and it must when it hands a PR to merge review: an unscored PR would
@@ -345,12 +378,14 @@ class Goat:
         if risk is None and item.claim_role == "review" and fb.same_label(goat_status, fb.MERGE_REVIEW):
             raise GoatError("Review must score the merge risk before merge review: add --risk low|medium|high "
                             "(a measure you cannot judge counts as high).")
+        self.check_skip_plan(item, stage, goat_status, size, skip_plan)
         resuming = not fb.same_label(item.goat_status, fb.WORKING)
         role = item.claim_role
         if not resuming:
             text = post_header(role, "handoff", self.version, self.shared) + "\n\n" + handoff.rstrip() + mention_text(item, goat_status)
             self.client.create_comment(item.id, text)
-            self.write_labels(item, goat_status=goat_status, stage=stage, size=size, risk=risk)
+            self.write_labels(item, goat_status=goat_status, stage=stage, size=size, risk=risk,
+                              skip_plan=skip_plan if role == "intake" else None)
         changes = {"claim": "", "claimExpires": ""}
         if summary is not None:
             changes["summary"] = summary

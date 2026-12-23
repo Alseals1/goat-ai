@@ -5,7 +5,7 @@ G.O.A.T. AI keeps every task in a GitHub Issue. Agents carry a task through four
 ## The flow of one task
 
 1. A task is an issue. Issues in `stage:discovery` (the backlog) are ignored. A person assigns the issue and labels it `stage:intake` and `goat:ready`.
-2. **Intake** (Sonnet) restates the task, proposes a size, and stops at `goat:tier-review`.
+2. **Intake** (Sonnet) restates the task, proposes a size, and stops at `goat:tier-review`. A small fix can skip step 3 (see "Small fixes skip the plan").
 3. **Plan** (Opus) writes a spec and a plan. For sizes M, L and XL, or when the plan touches an always-gate area (a database migration, auth or permissions, CI or deploy settings, a new dependency), it stops at `goat:plan-review`. An XL task is split instead of planned.
 4. **Implement** (Sonnet for S and M, Opus for L and XL) works in its own git worktree on a `goat/<number>-<slug>` branch and opens a draft PR. Size L is built as stacked PRs.
 5. **Review** (Opus, in a fresh session) reads the diff and the CI checks. It either sends fixes back to Implement (at most two rounds, then it asks a question) or marks the PR ready and stops at `goat:merge-review`. Either way it scores the PR's merge risk (below).
@@ -24,6 +24,7 @@ Agents never approve a gate, answer a question or merge. The gate rules live in 
 | Status (what it waits on) | At most one `goat:*` label. No `goat:` label means G.O.A.T. ignores the issue |
 | Size and priority | `size:*` and `prio:*` labels |
 | Merge risk | One `risk:*` label, set by Review |
+| Skip the plan | `plan:skip`, set by Intake on a size S fix |
 | Owner | The assignee. G.O.A.T. only works on issues assigned to the `gh` user |
 | Grouping | The milestone. G.O.A.T. shows it, and `add` can set it |
 | Identity | The issue number. Branches are `goat/<number>-<slug>` |
@@ -60,6 +61,18 @@ A crashed agent leaves `goat:working` with a claim that eventually expires (10 m
 | Chat | `goat:chat` and a comment with the resume command | Run `goat.py chat <number>` | |
 
 When an agent hands an issue to a person, its comment ends with an @mention of the assignee. While agents use your own `gh` login GitHub does not notify you about your own comments, so the mention is only a visible marker; a separate bot login for the agents makes it a real notification (see "Open decisions").
+
+## Small fixes skip the plan
+
+Size says how much code changes, not how much is undecided. A size S bug fix, wording, test or docs change whose issue already says what "done" looks like gains little from a Plan run. A size S feature can still hide a product question, so it gets a plan. The goat-intake skill has the exact list; when unsure, it plans.
+
+- Intake writes a short "Spec and plan" section itself and releases with `--skip-plan`, which sets the `plan:skip` label.
+- **The size gate stays.** The person (or the autopilot) approves it as usual, and Implement starts. Removing the label or raising the size before approving gives the issue a plan.
+- The CLI refuses `--skip-plan` from any role but Intake, for any size but S, without the "Spec and plan" section, around the size gate, or in a repo without the label (`goat.py setup-repo` adds it). It also refuses Intake releasing to Implement without the flag.
+- Implement sends the issue back to Plan when it turns out not to be small. Tests and Review do not change.
+- `tiers.S.skipPlan` in `goat-config.json` turns it off for every repo.
+
+It is a label and not a field in the state comment because the coordinator's list read has no comments.
 
 ## Merge risk
 
