@@ -107,6 +107,11 @@ class ApproveTests(unittest.TestCase):
         self.assertIn("Alandis (CEO) approved the size checkpoint in Discord", note)
         self.assertIn("Dex · Dispatcher", note)
 
+    def test_a_small_fix_that_skips_the_plan_goes_to_the_implement_agent(self):
+        client = FakeClient(raw_item(9, stage="intake", goat_status="tier-review", size="S", labels=[fb.SKIP_PLAN_LABEL]))
+        outcome = self.apply(client, "approve", 9)
+        self.assertIn("Jordan (Implement agent)", outcome.text)
+
     def test_a_plan_checkpoint_goes_to_the_implement_agent(self):
         client = FakeClient(raw_item(9, stage="plan", goat_status="plan-review", size="M"))
         outcome = self.apply(client, "approve", 9)
