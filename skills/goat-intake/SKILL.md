@@ -41,7 +41,17 @@ How to split an XL issue, in the "Proposed split" section:
 
 **E. Check the gates.** Read `alwaysGate` from `goat.py rules`. Write down each listed area the task will likely touch as a gate hit. Any gate hit means the size is at least M.
 
-**F. Write the summary.** Use this layout:
+**F. Does a small fix need a plan?** Size says how much code changes, not how much is undecided. When `tiers.S.skipPlan` in `goat.py rules` is true, a size S issue skips the Plan stage only if every line below holds:
+- It is a bug fix, a wording change, a test or a docs change. A new feature or new behavior always gets a plan, however small.
+- The issue, or a person's comment on it, says what "done" looks like. You inferred no acceptance criterion.
+- No product, design or privacy question is open, and there is one obvious way to fix it.
+- It has no gate hit (step E).
+- Everything on its "Depends on" line is closed.
+- The project's `CLAUDE.md` does not ask for a plan for this kind of work (for example a design skill that the Plan agent must load).
+
+If you are unsure about any line, it gets a plan. The routing is in step I.
+
+**G. Write the summary.** Use this layout:
 
 ```markdown
 ## Goal
@@ -79,13 +89,33 @@ One or two sentences of reasoning. For XL, point to "Proposed split".
 
 Drop "Proposed split" for S, M and L. Order the sub-tasks so each one depends only on those listed above it. A person will create the sub-issues on GitHub from your list; you do not.
 
-**G. Unclear issue?** If the description is too vague to write acceptance criteria from, post a `question` (protocol section 7) rather than guess.
+**H. Unclear issue?** If the description is too vague to write acceptance criteria from, post a `question` (protocol section 7) rather than guess.
 
-**H. Release** (protocol section 8).
-- Doc section: `--title "Intake summary"`, containing the summary from step F.
+**I. Release** (protocol section 8).
+- Doc section: `--title "Intake summary"`, containing the summary from step G. State in it whether the issue skips the Plan stage, and why.
 - Goat summary: a few lines giving the goal, the size with its reason, and the gate hits. For XL, add the sub-task titles in order.
-- Routing:
+- Only when the issue skips the Plan stage (step F), add a second Doc section, `--title "Spec and plan"`. Implement builds from it and Review checks against it, so keep it short and exact:
+
+  ```markdown
+  # Spec
+  ## Goal
+  ## Acceptance criteria
+  - Testable statements from the issue.
+  ## Out of scope
+
+  # Plan
+  ## Steps
+  1. What to change, naming the file.
+  ## Tests
+  - The test that fails before the fix and passes after it, and the project's full check commands.
+  ## Gate hits
+  None
+  ## PR plan
+  A single PR.
+  ```
+- Routing for an issue that skips the Plan stage: add `--skip-plan --size S`. With `tiers.S.tierGate` true, use `--stage intake --goat-status tier-review`; otherwise use `--stage implement --goat-status ready`. If the tool refuses, do not work around it: release with the normal routing below, without `--skip-plan`.
+- Routing for every other issue:
   - If `tiers.<size>.tierGate` in `goat.py rules` is true for the size, or the size is XL, use `--stage intake --goat-status tier-review --size <size>`.
   - Otherwise use `--stage plan --goat-status ready --size <size>`.
 
-**I. Report.** Give the developer two or three lines: the size, whether a gate applies, and what comes next. That is `/goat-plan <issue number>` after a person approves, or straight away when there is no gate.
+**J. Report.** Give the developer two or three lines: the size, whether a gate applies, and what comes next. That is `/goat-plan <issue number>` (or `/goat-implement <issue number>` when the plan is skipped) after a person approves, or straight away when there is no gate.

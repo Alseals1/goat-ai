@@ -475,6 +475,7 @@ def command_release(args):
         size=args.size,
         pr_url=args.pr,
         risk=args.risk,
+        skip_plan=args.skip_plan,
     )
     print(json.dumps(run, indent=2))
 
@@ -923,6 +924,8 @@ def build_parser():
     release.add_argument("--pr", help="PR link, kept in the state comment")
     release.add_argument("--risk", choices=fb.RISK_LEVELS,
                          help="Review agent only: the merge risk label (required with --goat-status merge-review)")
+    release.add_argument("--skip-plan", action="store_true",
+                         help="Intake agent only: a size S fix goes to Implement without a Plan stage")
     return parser
 
 

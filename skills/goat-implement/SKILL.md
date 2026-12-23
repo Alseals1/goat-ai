@@ -20,6 +20,8 @@ Read [the board protocol](../goat-board/protocol.md) first, sections 1,2,3,4,5,6
 
 Follow protocol sections 1, 3 and 4 with the role `implement`. Read the newest "Spec and plan" in the Doc carefully.
 
+On a small fix, Intake may have written that section and skipped the Plan stage (the `plan:skip` label). If you find that it is not a small fix after all (an open product or design question, an always-gate area, or more than one area to change), write no code. Release it to the Plan agent with `--stage plan --goat-status ready`, and say in the handoff what you found.
+
 ### 2. Is this rework?
 
 `goat.py show` prints a PR link when one exists. A PR link means the issue came back after review or merge review with changes requested. Read the newest "Review notes" in the Doc and the latest change requests in the comments. Then go through every open `must fix` finding (and every change request) one by one:

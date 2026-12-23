@@ -365,6 +365,85 @@ class ReleaseTests(ActionTestCase):
         self.assertNotIn("@me", client.comment_bodies(5)[-1])
 
 
+class SkipPlanTests(ActionTestCase):
+    """A small fix goes from the size gate straight to Implement, with the short spec that Intake wrote."""
+
+    def intake(self, shared=None, spec=True, **raw):
+        client = FakeClient(raw_item("5", stage="intake", goat_status="ready", **raw))
+        goat = self.goat(client)
+        goat.shared = dict(SHARED, tiers={"S": {"tierGate": True, "skipPlan": True}, "M": {"tierGate": True}},
+                           **(shared or {}))
+        goat.claim("5", "intake")
+        if spec:
+            goat.add_doc_section("5", "Spec and plan", "# Spec")
+        return client, goat
+
+    def refused(self, client, goat, text, *args, **kwargs):
+        before = len(client.writes)
+        with self.assertRaises(GoatError) as raised:
+            goat.release("5", *args, **kwargs)
+        self.assertIn(text, str(raised.exception))
+        self.assertEqual(len(client.writes), before, "a refused release writes nothing")
+
+    def test_the_size_gate_still_stops_it_and_approval_starts_implement(self):
+        client, goat = self.intake()
+        goat.release("5", "intake", "tier-review", "h", size="S", skip_plan=True)
+        self.assertEqual(client.labels_of(5), ["goat:tier-review", "plan:skip", "size:S", "stage:intake"])
+        self.assertIsNone(fb.next_role(self.load(client), NOW))
+        client.set_labels(5, add=["goat:approved"], remove=["goat:tier-review"])
+        self.goat(client, session="s2").claim("5", "implement")
+        self.assertEqual(self.load(client).stage, "implement")
+
+    def test_a_person_who_removes_the_label_or_raises_the_size_gets_a_plan(self):
+        for add, remove in (([], ["plan:skip"]), (["size:M"], ["size:S"])):
+            client, goat = self.intake()
+            goat.release("5", "intake", "tier-review", "h", size="S", skip_plan=True)
+            client.set_labels(5, add=["goat:approved"] + add, remove=["goat:tier-review"] + remove)
+            self.goat(client, session="s2").claim("5", "plan")
+            self.assertNotIn("plan:skip", client.labels_of(5))
+
+    def test_without_the_size_gate_it_goes_straight_to_implement(self):
+        client, goat = self.intake()
+        goat.shared["tiers"]["S"]["tierGate"] = False
+        goat.release("5", "implement", "ready", "h", size="S", skip_plan=True)
+        self.assertEqual(self.load(client).stage, "implement")
+
+    def test_it_never_goes_around_the_size_gate(self):
+        client, goat = self.intake()
+        self.refused(client, goat, "tier-review", "implement", "ready", "h", size="S", skip_plan=True)
+        self.refused(client, goat, "--skip-plan", "implement", "ready", "h", size="S")
+
+    def test_only_size_s_with_a_written_spec_in_a_factory_that_allows_it(self):
+        client, goat = self.intake()
+        self.refused(client, goat, "size S", "intake", "tier-review", "h", size="M", skip_plan=True)
+        self.refused(client, goat, "size S", "intake", "tier-review", "h", skip_plan=True)
+        client, goat = self.intake(spec=False)
+        self.refused(client, goat, "Spec and plan", "intake", "tier-review", "h", size="S", skip_plan=True)
+        client, goat = self.intake()
+        goat.shared["tiers"]["S"]["skipPlan"] = False
+        self.refused(client, goat, "goat-config.json", "intake", "tier-review", "h", size="S", skip_plan=True)
+
+    def test_a_size_a_person_set_is_not_lowered_to_skip_the_plan(self):
+        client, goat = self.intake(size="M")
+        self.refused(client, goat, "size M", "intake", "tier-review", "h", size="S", skip_plan=True)
+
+    def test_a_repo_without_the_label_is_told_what_to_do(self):
+        client, goat = self.intake()
+        del client.labels["plan:skip"]
+        self.refused(client, goat, "setup-repo", "intake", "tier-review", "h", size="S", skip_plan=True)
+
+    def test_only_intake_may_skip_the_plan(self):
+        client = FakeClient(raw_item("5", stage="plan", goat_status="ready", size="S"))
+        goat = self.goat(client)
+        goat.claim("5", "plan")
+        self.refused(client, goat, "Only the Intake agent", "implement", "ready", "h", skip_plan=True)
+
+    def test_a_later_intake_run_without_it_clears_the_label(self):
+        client, goat = self.intake(labels=["plan:skip"])
+        goat.release("5", "intake", "tier-review", "h", size="S")
+        self.assertNotIn("plan:skip", client.labels_of(5))
+
+
 class AddTests(ActionTestCase):
     def test_default_is_a_discovery_issue_the_goat_ignores(self):
         client = FakeClient()

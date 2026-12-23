@@ -162,6 +162,16 @@ class NextRoleTests(unittest.TestCase):
         self.assertEqual(self.role(stage="plan", goat_status="approved"), "implement")
         self.assertIsNone(self.role(stage="review", goat_status="approved"))
 
+    def test_an_approved_small_fix_with_the_skip_label_goes_to_implement(self):
+        self.assertEqual(self.role(stage="intake", goat_status="approved", size="S", labels=[fb.SKIP_PLAN_LABEL]), "implement")
+
+    def test_the_skip_label_is_ignored_for_other_sizes_and_stages(self):
+        for size in ("", "M", "L", "XL"):
+            self.assertEqual(self.role(stage="intake", goat_status="approved", size=size, labels=[fb.SKIP_PLAN_LABEL]),
+                             "plan", size)
+        self.assertEqual(self.role(stage="intake", goat_status="ready", size="S", labels=[fb.SKIP_PLAN_LABEL]), "intake")
+        self.assertEqual(self.role(stage="intake", goat_status="approved", size="S"), "plan")
+
     def test_gates_questions_and_chat_have_no_role(self):
         for status in ("tier-review", "plan-review", "merge-review", "answer-question", "chat", "done"):
             self.assertIsNone(self.role(stage="plan", goat_status=status), status)

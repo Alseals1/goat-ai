@@ -9,7 +9,8 @@
   "tiers": {
     "S": {
       "tierGate": true,
-      "planGate": false
+      "planGate": false,
+      "skipPlan": true
     },
     "M": {
       "tierGate": true,

@@ -58,6 +58,11 @@ RISK_LEVELS = ("low", "medium", "high")
 # When a person approves a gate, the item goes to the next stage's agent.
 NEXT_STAGE = {"intake": "plan", "plan": "implement"}
 
+# Set by Intake on a small fix that needs no Plan stage. It is a label, not a field of the state comment, because the
+# coordinator's list read has no comments, and because a person can see it at the size gate and remove it to get a plan.
+SKIP_PLAN_LABEL = "plan:skip"
+SKIP_PLAN_SIZE = "S"
+
 # Coordinator order. Unknown or empty priority sorts last.
 PRIORITY_ORDER = ("blocker", "first", "next", "later", "last", "best-effort")
 
@@ -300,9 +305,11 @@ class GoatItem:
         return str(user_id).lower() in [owner.lower() for owner in self.owner_ids]
 
 
-def label_changes(item, goat_status=None, stage=None, size=None, priority=None, clear_goat_status=False, risk=None):
+def label_changes(item, goat_status=None, stage=None, size=None, priority=None, clear_goat_status=False, risk=None,
+                  skip_plan=None):
     """The labels to add and to remove, so each label group (goat:, stage:, size:, prio:, risk:) keeps one value.
 
+    skip_plan: True adds the plan:skip label, False removes it, None leaves it.
     Returns (add, remove). A label the issue already has is neither added nor removed.
     """
     wanted = []
@@ -326,7 +333,19 @@ def label_changes(item, goat_status=None, stage=None, size=None, priority=None, 
         groups.append(RISK_PREFIX)
     remove = [name for name in item.labels if name.startswith(tuple(groups)) and name not in wanted]
     add = [name for name in wanted if name not in item.labels]
+    if skip_plan is True and SKIP_PLAN_LABEL not in item.labels:
+        add.append(SKIP_PLAN_LABEL)
+    if skip_plan is False and SKIP_PLAN_LABEL in item.labels:
+        remove.append(SKIP_PLAN_LABEL)
     return add, remove
+
+
+def stage_after_approval(item):
+    """The stage that starts when a person approves the item's gate, or None. A size S fix with the plan:skip label goes
+    from the size gate to Implement. Any other size gets a plan, so raising the size at the gate is enough."""
+    if item.stage == "intake" and item.size == SKIP_PLAN_SIZE and SKIP_PLAN_LABEL in item.labels:
+        return "implement"
+    return NEXT_STAGE.get(item.stage)
 
 
 def next_role(item, now):
@@ -341,7 +360,7 @@ def next_role(item, now):
     if same_label(item.goat_status, READY):
         return item.stage
     if same_label(item.goat_status, APPROVED):
-        return NEXT_STAGE.get(item.stage)
+        return stage_after_approval(item)
     if same_label(item.goat_status, WORKING) and not item.claim_is_live(now):
         return item.stage
     return None
@@ -398,4 +417,5 @@ def all_labels():
     risk_colors = {"low": "c2e0c6", "medium": "fef2c0", "high": "f9a8a8"}
     for name in RISK_LEVELS:
         labels.append((risk_label(name), risk_colors[name], risk_descriptions[name]))
+    labels.append((SKIP_PLAN_LABEL, "bfdadc", "Small fix: goes from the size gate to Implement. Remove it to get a plan"))
     return labels

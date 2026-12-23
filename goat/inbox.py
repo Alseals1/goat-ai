@@ -192,7 +192,7 @@ def audit_comment(shared, owner, sentence_text):
 def do_approve(client, item, shared, owner):
     add, remove = fb.label_changes(item, goat_status=fb.APPROVED)
     client.set_labels(item.id, add=add, remove=remove)
-    role = fb.NEXT_STAGE.get(item.stage)
+    role = fb.stage_after_approval(item)
     gate = "size" if fb.same_label(item.goat_status, fb.TIER_REVIEW) else "plan"
     agent = next_agent(shared, role)
     saved = True
